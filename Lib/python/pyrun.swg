@@ -58,7 +58,9 @@
  * the types, normally in Py_FinalizeEx(). Its destructor, SWIG_Python_DestroyModule(), calls SWIG_Python_ClearModule() of
  * every module in the list through the clientdata of the module's swig_module_info, a SwigPyModuleClientData. Each module
  * that used the module capsule then frees the class data of its types and the records it allocated. It also forgets its
- * pointers to the module capsule and to the records.
+ * pointers to the module capsule and to the records. Without the state dict of the main interpreter, the first module imported
+ * into a sub-interpreter can create another module capsule, so a module capsule can be destroyed while another interpreter
+ * uses some of the types. Their class data is then left as it is.
  *
  * The runtime data of an interpreter
  * ----------------------------------
@@ -2623,10 +2625,24 @@ SWIG_Python_TypeClearClientData(swig_type_info *ty, void *clientdata) {
 }
 #endif
 
+/* Whether an interpreter still uses the class data in the list starting with data */
+SWIGRUNTIME int
+SWIG_Python_ClientDataUsed(SwigPyClientData *data) {
+  for (; data; data = data->next) {
+    if (data->interp)
+      return 1;
+  }
+  return 0;
+}
+
 /* Called for every module using the capsule wrapping the module information when the capsule is destroyed, after the runtime
-   data of every (sub-)interpreter using the types, as no interpreter uses them any more. The module forgets the capsule if it
-   uses it. It also forgets the runtime data record it last used, which another module using the capsule can have allocated
-   and frees. A module that used the capsule or created it also frees the class data of its types and its runtime data records. */
+   data of every (sub-)interpreter using the capsule. The module forgets the capsule if it uses it. It also forgets the runtime
+   data record it last used, which another module using the capsule can have allocated and frees. A module that used the
+   capsule or created it also frees the class data of its types and its runtime data records.
+   Without SWIGPY_PROCESS_CAPSULE, another interpreter can still use some of the types through another capsule: the first module
+   imported into a sub-interpreter can create a capsule, whose list of modules a module imported into both interpreters then
+   joins to the list of the other capsule. The class data of a type that an interpreter still uses is left as it is, for a
+   module using the other capsule to free. */
 SWIGRUNTIME void
 SWIG_Python_ClearModule(swig_module_info *swig_module, PyObject *capsule) {
   int used = Swig_Capsule_global == capsule;
@@ -2639,6 +2655,8 @@ SWIG_Python_ClearModule(swig_module_info *swig_module, PyObject *capsule) {
     return;
   for (i = 0; i < swig_module->size; ++i) {
     swig_type_info *ty = swig_module->types[i];
+    if (SWIG_Python_ClientDataUsed((SwigPyClientData *) ty->clientdata))
+      continue;
 #ifdef SWIGPYTHON_BUILTIN
     /* The class data list of a -builtin class starts with a static variable, as no module using the capsule has proxy classes */
     if (ty->clientdata)

@@ -8,6 +8,18 @@ Version 4.6.0 (in progress)
 ===========================
 
 2026-12-02: wsfulton
+            [Python] Fix importing SWIG modules at the same time in different threads of a free
+            threading build of Python 3.15 or later, which modules built with -nogil allow. Modules
+            imported into one interpreter could each start their own list of the wrapped types, so
+            passing an object from one module to another failed with a TypeError and functions
+            returned objects without their class, or the program crashed. Sub-interpreters running at
+            the same time could also lose a proxy class or crash when importing modules, creating proxy
+            classes or ending. SWIG's runtime now changes the data shared by the modules with a lock
+            held, one lock for every SWIG module in the process. Sub-interpreters running at the same
+            time are now supported from Python 3.15. Free threading builds of Python 3.13 and 3.14 are
+            not fixed.
+
+2026-12-02: wsfulton
             [Python] #3207 Add support for the limited API (stable ABI) to the -builtin wrappers.
             Compiling them with Py_LIMITED_API defined failed with errors such as:
 
@@ -55,8 +67,8 @@ Version 4.6.0 (in progress)
             and no other interpreter had imported it. Passing an object between it and a module used
             by the other interpreters failed with a TypeError. Its functions also returned objects
             without their class. All the modules in a process now share this runtime type data, except
-            before Python 3.8 or with the limited API, which cannot reach the main interpreter where the
-            data is kept.
+            before Python 3.8 or with the limited API before Python 3.15, which cannot reach the main
+            interpreter where the data is kept.
 
 2026-11-28: wsfulton
             [Python] #3567 Fix using a module in more than one interpreter sharing the GIL, such as the

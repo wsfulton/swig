@@ -187,6 +187,39 @@ SWIGINTERN PyObject *SWIG_PyStaticMethod_New(PyObject *SWIGUNUSEDPARM(self), PyO
 
 SWIGINTERN int SWIG_mod_exec(PyObject *module);
 
+/* Set up the runtime data of the current (sub-)interpreter for the module and add the module to the list of the modules sharing
+   the types, with the runtime lock held, so that modules imported at the same time into the same or different
+   (sub-)interpreters do it one at a time. Returns the runtime data of the interpreter, or NULL with an exception set. */
+SWIGINTERN SwigPyInterpreterData *SWIG_Python_ExecRuntime(void) {
+  /* Create singletons now to avoid potential deadlocks with multi-threaded usage after module initialization */
+  SwigPyInterpreterData *interp = SWIG_Python_NewInterpreterData();
+  if (!interp)
+    return NULL;
+#if defined(SWIGPYTHON_BUILTIN)
+  /* Metaclass is used to implement static member variables */
+  if (!SwigPyObjectType_Type() || !SwigPyStaticVar_Type())
+    return NULL;
+#endif
+  if (!SWIG_This() || !SWIG_Python_TypeCache() || !SwigPyPacked_Type() || !SwigVarLink_Type() || !SwigPyObject_Type())
+    return NULL;
+
+  /* Fix SwigMethods to carry the callback ptrs when needed */
+  SWIG_Python_FixMethods(SwigMethods, swig_const_table, swig_types, swig_type_initial);
+
+  SWIG_Python_SetModuleClientData(&swig_module);
+  SWIG_InitializeModule(0);
+  /* SWIG_Python_SetModule() cannot return a failure, so it leaves the exception set */
+  if (PyErr_Occurred() || SWIG_Python_UseCapsule() < 0 || SWIG_Python_InterpreterDataUseModule(interp, &swig_module) < 0)
+    return NULL;
+
+#ifdef SWIGPYTHON_BUILTIN
+  SwigPyObject_stype = SWIG_MangledTypeQuery("_p_SwigPyObject");
+  if (SwigPyObject_stype && !SwigPyObject_stype->clientdata)
+    SwigPyObject_stype->clientdata = &SwigPyObject_clientdata;
+#endif
+  return interp;
+}
+
 #ifdef __cplusplus
 extern "C"
 #endif
@@ -259,21 +292,17 @@ SWIGINTERN int SWIG_mod_exec(PyObject *m) {
 
   (void)globals;
 
-  /* Create singletons now to avoid potential deadlocks with multi-threaded usage after module initialization */
-  interp = SWIG_Python_NewInterpreterData();
+  if (SWIG_Python_FindRuntimeLock() != 0)
+    return -1;
+  SWIG_Python_LockRuntime();
+  interp = SWIG_Python_ExecRuntime();
+  SWIG_Python_UnlockRuntime();
   if (!interp)
     return -1;
 #if defined(SWIGPYTHON_BUILTIN)
   /* Metaclass is used to implement static member variables */
   metatype = SwigPyObjectType_Type();
-  if (!metatype || !SwigPyStaticVar_Type())
-    return -1;
 #endif
-  if (!SWIG_This() || !SWIG_Python_TypeCache() || !SwigPyPacked_Type() || !SwigVarLink_Type() || !SwigPyObject_Type())
-    return -1;
-
-  /* Fix SwigMethods to carry the callback ptrs when needed */
-  SWIG_Python_FixMethods(SwigMethods, swig_const_table, swig_types, swig_type_initial);
 
 #ifdef SWIGPYTHON_NOGIL
 #ifdef Py_GIL_DISABLED
@@ -284,21 +313,12 @@ SWIGINTERN int SWIG_mod_exec(PyObject *m) {
   md = d = PyModule_GetDict(m);
   (void)md;
 
-  SWIG_Python_SetModuleClientData(&swig_module);
-  SWIG_InitializeModule(0);
-  /* SWIG_Python_SetModule() cannot return a failure, so it leaves the exception set */
-  if (PyErr_Occurred() || SWIG_Python_UseCapsule() < 0 || SWIG_Python_InterpreterDataUseModule(interp, &swig_module) < 0)
-    return -1;
-
 #ifdef SWIGPYTHON_BUILTIN
   swigpyobject = SwigPyObject_Type();
 
-  SwigPyObject_stype = SWIG_MangledTypeQuery("_p_SwigPyObject");
   assert(SwigPyObject_stype);
   cd = SWIG_Python_ClientData(SwigPyObject_stype);
   if (!cd) {
-    if (!SwigPyObject_stype->clientdata)
-      SwigPyObject_stype->clientdata = &SwigPyObject_clientdata;
     if (SWIG_Python_SetBuiltinClientData((SwigPyClientData *) SwigPyObject_stype->clientdata, swigpyobject, 0) != 0)
       return -1;
   } else {

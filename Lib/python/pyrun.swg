@@ -50,16 +50,17 @@
  * module capsule, through which the modules imported later find the list (SWIG_Python_GetModule() and
  * SWIG_Python_SetModule()). It is held by:
  *   - the runtime data module of each interpreter using the types, as its SWIGPY_CAPSULE_ATTR_NAME attribute;
- *   - the state dict of the main interpreter, so that the first SWIG module imported into a sub-interpreter joins the list
- *     used by the other interpreters (SWIGPY_PROCESS_CAPSULE, not available with the limited API or before Python 3.8);
+ *   - the runtime data module of the main interpreter from Python 3.15, or else its state dict, so that the first SWIG
+ *     module imported into a sub-interpreter joins the list used by the other interpreters (SWIGPY_PROCESS_CAPSULE, not
+ *     available before Python 3.8, nor with the limited API before Python 3.15);
  *   - the runtime data record of each interpreter, so that it outlives every record.
  * Each module using the module capsule also keeps a borrowed pointer to it in its static Swig_Capsule_global, which it adds
  * to the runtime data module of another interpreter importing it. The module capsule is destroyed once no interpreter uses
  * the types, normally in Py_FinalizeEx(). Its destructor, SWIG_Python_DestroyModule(), calls SWIG_Python_ClearModule() of
  * every module in the list through the clientdata of the module's swig_module_info, a SwigPyModuleClientData. Each module
  * that used the module capsule then frees the class data of its types and the records it allocated. It also forgets its
- * pointers to the module capsule and to the records. Without the state dict of the main interpreter, the first module imported
- * into a sub-interpreter can create another module capsule, so a module capsule can be destroyed while another interpreter
+ * pointers to the module capsule and to the records. Without SWIGPY_PROCESS_CAPSULE, the first module imported into a
+ * sub-interpreter can create another module capsule, so a module capsule can be destroyed while another interpreter
  * uses some of the types. Their class data is then left as it is.
  *
  * The runtime data of an interpreter
@@ -90,9 +91,9 @@
  * The proxy classes are released at the end of the interpreter, rather than with capsule, as a class can hold an owning
  * wrapper, such as in a class attribute. The wrapper holds capsule, so the class would otherwise keep capsule for ever.
  *
- * The record is reset when capsule is destroyed, with its id set to -1, but not freed, as a module can still have a pointer
- * to it in its Swig_InterpreterData_global. The module that allocated it reuses it for another interpreter
- * (Swig_InterpreterData_allocated) and frees it in SWIG_Python_ClearModule().
+ * The record is reset when capsule is destroyed, with its id set to SWIGPY_INTERPRETER_ID_RESET, but not freed, as a
+ * module can still have a pointer to it in its Swig_InterpreterData_global. The module that allocated it reuses it for
+ * another interpreter (Swig_InterpreterData_allocated) and frees it in SWIG_Python_ClearModule().
  *
  * Class data: swig_type_info::clientdata and SwigPyClientData
  * -----------------------------------------------------------
@@ -198,18 +199,18 @@
  * Py_EndInterpreter() clears the modules of a sub-interpreter. Clearing its runtime data module destroys classes_capsule,
  * which releases the proxy classes of the interpreter, then capsule. Once the last owning wrapper of the interpreter is
  * freed, normally then too, capsule is destroyed. The class data of the interpreter is reset and the record releases its
- * runtime types, "this" string, type query cache and module capsule. The module capsule lives on while the state dict of
- * the main interpreter or another interpreter holds it.
+ * runtime types, "this" string, type query cache and module capsule. The module capsule lives on while the main interpreter
+ * or another interpreter holds it.
  *
- * Py_FinalizeEx() ends the main interpreter in the same way and clears its state dict. The module capsule is destroyed once
- * the state dict is cleared and every record is destroyed. SWIG_Python_DestroyModule() then makes each module clear its
- * runtime data, as described above. The module that created the module capsule also registered SWIG_Python_ForgetModules()
- * with Py_AtExit(), once for each Python runtime. Python calls it at the end of Py_FinalizeEx(). It calls
- * SWIG_Python_ForgetModule() of each module in the list, which forgets the Python objects still kept without releasing
- * them, as Python can no longer be used. This only matters when an object leaked past Py_FinalizeEx(), such as an owning
- * wrapper whose last reference is never released, kept the module capsule from being destroyed. The next Python runtime
- * then neither uses nor releases the Python objects of the previous one. A record kept by a leaked object is never reused
- * or freed.
+ * Py_FinalizeEx() ends the main interpreter in the same way and clears its state dict. The module capsule is destroyed once the
+ * main interpreter no longer holds it, in its runtime data module or state dict, and every record is destroyed.
+ * SWIG_Python_DestroyModule() then makes each module clear its runtime data, as described above. The module that created the
+ * module capsule also registered SWIG_Python_ForgetModules() with Py_AtExit(), once for each Python runtime. Python calls it at
+ * the end of Py_FinalizeEx(). It calls SWIG_Python_ForgetModule() of each module in the list, which forgets the Python objects
+ * still kept without releasing them, as Python can no longer be used. This only matters when an object leaked past
+ * Py_FinalizeEx(), such as an owning wrapper whose last reference is never released, kept the module capsule from being
+ * destroyed. The next Python runtime then neither uses nor releases the Python objects of the previous one. A record kept by a
+ * leaked object is never reused or freed.
  *
  * When Py_Initialize() is called again, the list of modules and the runtime type data are kept from the previous Python
  * runtime. The first module imported creates a new module capsule for the list.
@@ -241,11 +242,15 @@
  * Threads
  * -------
  *
- * The runtime data is changed without a lock of its own while a module is imported, when a proxy class is registered and
- * at the end of an interpreter. This relies on the GIL or, with a free threading build of Python, on these not running at
- * the same time in different threads. Using a module built with -nogil in interpreters running at the same time, which a
- * free threading build allows, is not supported. See the Free threading Python section of the manual
- * (Doc/Manual/Python.html#Python_free_threading).
+ * The runtime data is changed while a module is imported, when a proxy class is registered and at the end of an interpreter.
+ * From Python 3.15, the runtime lock makes these changes happen one at a time, see SWIGPY_RUNTIME_LOCK. So a free threading
+ * build of Python can import modules built with -nogil at the same time in different threads, into the same interpreter or
+ * into sub-interpreters running at the same time. Before Python 3.15, the changes rely on the GIL or, with a free threading
+ * build of Python 3.13 or 3.14, on not running at the same time in different threads. The runtime data is read without a
+ * lock, such as when converting a pointer. A module adds itself to the list of the modules before setting up its types and
+ * adds casts to the types already in the list, so a thread using the types while another thread imports a module sharing
+ * them can still find a type or a cast not set up yet in a free threading build. See the Free threading Python section of
+ * the manual (Doc/Manual/Python.html#Python_free_threading).
  * ----------------------------------------------------------------------------- */
 
 #if PY_VERSION_HEX < 0x03050000
@@ -382,6 +387,39 @@ SWIG_Python_GetRuntimeObject(const char *name) {
   return obj;
 }
 
+/* The object called name in the swig_runtime_data module of the current (sub-)interpreter, or NULL. Neither is the module
+   created nor the import system run, which could run Python code. Any exception set is kept. */
+SWIGINTERN PyObject *
+SWIG_Python_FindRuntimeObject(const char *name) {
+  PyObject *obj = 0;
+  PyObject *type = 0;
+  PyObject *value = 0;
+  PyObject *traceback = 0;
+  PyObject *module;
+  PyErr_Fetch(&type, &value, &traceback);
+#if (PY_VERSION_HEX >= 0x03070000) && (!defined(Py_LIMITED_API) || Py_LIMITED_API+0 >= 0x03080000)
+  {
+    PyObject *module_name = PyUnicode_FromString(SWIG_RUNTIME_MODULE);
+    module = module_name ? PyImport_GetModule(module_name) : 0;
+    SWIG_Py_XDECREF(module_name);
+  }
+#else
+  {
+    /* Not PyImport_GetModuleDict(), which is a fatal error once the interpreter has cleared its modules */
+    PyObject *modules = PySys_GetObject("modules");
+    module = modules ? PyDict_GetItemString(modules, SWIG_RUNTIME_MODULE) : 0;
+    SWIG_Py_XINCREF(module);
+  }
+#endif
+  if (module) {
+    obj = PyObject_GetAttrString(module, name);
+    SWIG_Py_DECREF(module);
+  }
+  PyErr_Clear();
+  PyErr_Restore(type, value, traceback);
+  return obj;
+}
+
 /* -----------------------------------------------------------------------------
  * The runtime data of each (sub-)interpreter
  * ----------------------------------------------------------------------------- */
@@ -412,21 +450,148 @@ SWIG_Python_InterpreterId(void) {
 #endif
 }
 
+/* From Python 3.15, one lock for every SWIG module in the process, the runtime lock, makes the changes to the C data that the
+   modules share with each other and with the other (sub-)interpreters happen one at a time. A free threading build of Python
+   imports modules into an interpreter at the same time in different threads and runs the sub-interpreters created by
+   Py_NewInterpreter() at the same time once the modules they import support it, as a module built with -nogil does. With
+   the GIL, switching to the main interpreter, as SWIG_Python_CallInMainInterpreter() does, lets other threads run. The lock
+   is held:
+     - by the exec function of a module while it sets up the runtime data of its (sub-)interpreter and SWIG_InitializeModule()
+       adds the module to the list of the modules and adds the casts between the types, after finding the module capsule or
+       adding it, see SWIG_Python_ExecRuntime()
+     - while class data (SwigPyClientData) is added to or reused in the list of the class data of a type, or made free for reuse
+     - while the capsule destructor of a runtime data record (SwigPyInterpreterData) makes it free for reuse
+   The lock is not recursive, so the code holding it runs no Python code and frees no Python object whose deallocation could
+   run code, such as a SWIG capsule destructor taking the lock. A thread waiting for the lock lets other threads run Python
+   code, so that it does not hold up the garbage collector of a free threading build. The data is read without the lock.
+   Every module sharing the data must take the same lock, including the modules built by other SWIG releases with the same
+   SWIG_RUNTIME_VERSION, so the lock is a PyThread lock found through the swig_runtime_data module of the main interpreter, as
+   its SWIGPY_RUNTIME_LOCK_ATTR_NAME attribute. The exec function of each module finds it, as a main interpreter created by
+   Py_Initialize() after Py_FinalizeEx() has another one. The lock is never freed, as a module can still point to it. */
+#if PY_VERSION_HEX >= 0x030f0000 && (!defined(Py_LIMITED_API) || Py_LIMITED_API+0 >= 0x030f0000)
+# define SWIGPY_RUNTIME_LOCK
+#endif
+
+#ifdef SWIGPY_RUNTIME_LOCK
+
+#define SWIGPY_RUNTIME_LOCK_ATTR_NAME "runtime_lock"
+#define SWIGPY_RUNTIME_LOCK_NAME SWIG_RUNTIME_MODULE "." SWIGPY_RUNTIME_LOCK_ATTR_NAME
+
+/* The runtime lock, found by SWIG_Python_FindRuntimeLock() */
+static PyThread_type_lock Swig_RuntimeLock_global = NULL;
+
+/* Call func with arg in the main interpreter, switching the thread to it with the PEP 788 functions unless it runs the main
+   interpreter already, so that func uses the Python objects of the main interpreter. Returns what func returns, which is -1
+   on failure. An exception set by func in the main interpreter is replaced by a RuntimeError in the current interpreter, as
+   a Python object must only be used by the interpreter that created it. */
+SWIGRUNTIME int
+SWIG_Python_CallInMainInterpreter(int (*func)(void *arg), void *arg) {
+  PyInterpreterView *view;
+  PyThreadStateToken *token;
+  int res;
+  if (SWIG_Python_InterpreterId() == 0)
+    return func(arg);
+  view = PyInterpreterView_FromMain();
+  if (!view) {
+    PyErr_NoMemory();
+    return -1;
+  }
+  token = PyThreadState_EnsureFromView(view);
+  if (!token) {
+    PyInterpreterView_Close(view);
+    if (!PyErr_Occurred())
+      PyErr_SetString(PyExc_RuntimeError, "the SWIG runtime cannot switch to the main interpreter");
+    return -1;
+  }
+  res = func(arg);
+  if (res < 0)
+    PyErr_Clear();
+  PyThreadState_Release(token);
+  PyInterpreterView_Close(view);
+  if (res < 0)
+    PyErr_SetString(PyExc_RuntimeError, "the SWIG runtime failed to use the swig_runtime_data module of the main interpreter");
+  return res;
+}
+
+/* Find the runtime lock in the swig_runtime_data module of the current interpreter, the main interpreter, adding a new lock if
+   there is none. 0 on success or -1 with an exception set. */
+SWIGRUNTIME int
+SWIG_Python_FindMainRuntimeLock(void *SWIGUNUSEDPARM(arg)) {
+  PyObject *module = SWIG_runtime_data_module();
+  PyObject *dict = module ? PyModule_GetDict(module) : 0;
+  PyObject *key = dict ? PyUnicode_FromString(SWIGPY_RUNTIME_LOCK_ATTR_NAME) : 0;
+  PyObject *capsule = 0;
+  PyThread_type_lock lock = 0;
+  void *found = 0;
+  int res = key ? PyDict_GetItemRef(dict, key, &capsule) : -1;
+  if (res == 0) {
+    PyObject *own;
+    lock = PyThread_allocate_lock();
+    if (!lock)
+      PyErr_NoMemory();
+    own = lock ? PyCapsule_New((void *)lock, SWIGPY_RUNTIME_LOCK_NAME, 0) : 0;
+    /* A lock added at the same time by a module in another thread is used rather than replaced */
+    res = own ? PyDict_SetDefaultRef(dict, key, own, &capsule) : -1;
+    SWIG_Py_XDECREF(own);
+  }
+  if (res >= 0)
+    found = PyCapsule_GetPointer(capsule, SWIGPY_RUNTIME_LOCK_NAME);
+  if (lock && found != lock)
+    PyThread_free_lock(lock);
+  /* The same lock is found until the main interpreter ends, so the variable only changes in a new Python runtime */
+  if (found && Swig_RuntimeLock_global != found)
+    Swig_RuntimeLock_global = (PyThread_type_lock) found;
+  SWIG_Py_XDECREF(capsule);
+  SWIG_Py_XDECREF(key);
+  SWIG_Py_XDECREF(module);
+  return found ? 0 : -1;
+}
+
+/* Find the runtime lock for the exec function of the module. 0 on success or -1 with an exception set. */
+SWIGRUNTIME int
+SWIG_Python_FindRuntimeLock(void) {
+  return SWIG_Python_CallInMainInterpreter(SWIG_Python_FindMainRuntimeLock, 0);
+}
+
+SWIGRUNTIME void
+SWIG_Python_LockRuntime(void) {
+  if (!PyThread_acquire_lock(Swig_RuntimeLock_global, NOWAIT_LOCK)) {
+    /* A PyThread lock waits with the thread attached to its interpreter, which would stop a free threading build of Python
+       collecting garbage, so the thread detaches first */
+    PyThreadState *state = PyEval_SaveThread();
+    PyThread_acquire_lock(Swig_RuntimeLock_global, WAIT_LOCK);
+    PyEval_RestoreThread(state);
+  }
+}
+
+SWIGRUNTIME void
+SWIG_Python_UnlockRuntime(void) {
+  PyThread_release_lock(Swig_RuntimeLock_global);
+}
+
+#else
+
+# define SWIG_Python_FindRuntimeLock() 0
+# define SWIG_Python_LockRuntime()
+# define SWIG_Python_UnlockRuntime()
+
+#endif
+
 /* The runtime data of a (sub-)interpreter, shared by the modules using the same capsule wrapping the module information. Python
    objects such as the SwigPyObject type must not be used by more than one interpreter. Two capsules hold the record. The first,
    capsule, is held by each owning wrapper made in the interpreter, as its destructor needs the class data. The record is reset
    for reuse when this capsule is destroyed. The second, classes_capsule, is held by the swig_runtime_data module of the
    interpreter and holds a reference on the first. It releases the proxy classes when the module is cleared at the end of the
    interpreter, as a class holding an owning wrapper, such as in a class attribute, would otherwise keep the first capsule for
-   ever. Only the module that made the record resets it. It reuses or frees the record once its id is -1 and its capsule is NULL.
-   Modules built by other SWIG releases with the same SWIG_RUNTIME_VERSION use the record too, as the classes of an interpreter
-   are found through its one record, which can be older or newer than the module. A later release can only add members after
-   these and increase SWIGPY_INTERPRETER_DATA_VERSION. It must check the version of a record before using a member it added and
-   keep that data elsewhere for an older record. Any other change, such as a member that older modules would have to keep up to
-   date, needs a new SWIG_RUNTIME_VERSION. */
+   ever. Only the module that made the record resets it. It reuses or frees the record once its id is
+   SWIGPY_INTERPRETER_ID_RESET and its capsule is NULL. Modules built by other SWIG releases with the same SWIG_RUNTIME_VERSION
+   use the record too, as the classes of an interpreter are found through its one record, which can be older or newer than the
+   module. A later release can only add members after these and increase SWIGPY_INTERPRETER_DATA_VERSION. It must check the
+   version of a record before using a member it added and keep that data elsewhere for an older record. Any other change, such
+   as a member that older modules would have to keep up to date, needs a new SWIG_RUNTIME_VERSION. */
 typedef struct SwigPyInterpreterData {
   int version;
-  int64_t id;                           /* the id of the interpreter, -1 once the record is reset */
+  int64_t id;                           /* the id of the interpreter, negative once the record is reset */
   PyObject *capsule;                    /* the capsule held by the owning wrappers, a borrowed reference */
   PyObject *classes_capsule;            /* the capsule held by the swig_runtime_data module, a borrowed reference */
   struct SwigPyInterpreterData *next;   /* the next record allocated by the same module */
@@ -443,6 +608,11 @@ typedef struct SwigPyInterpreterData {
 
 #define SWIGPY_INTERPRETER_DATA_VERSION 1
 
+/* The id of a reset record, which the module that allocated it can reuse for another (sub-)interpreter */
+#define SWIGPY_INTERPRETER_ID_RESET -1
+/* The id of a record while its capsule destructor resets it, so that it is not reused yet */
+#define SWIGPY_INTERPRETER_ID_RESETTING -2
+
 /* The runtime data this module last used, kept while the current (sub-)interpreter stays the same */
 static SwigPyInterpreterData *Swig_InterpreterData_global = NULL;
 
@@ -453,38 +623,16 @@ static SwigPyInterpreterData *Swig_InterpreterData_allocated = NULL;
 SWIGRUNTIME SwigPyInterpreterData *
 SWIG_Python_FindInterpreterData(void) {
   SwigPyInterpreterData *interp = 0;
-  PyObject *type = 0;
-  PyObject *value = 0;
-  PyObject *traceback = 0;
-  PyObject *module;
-  PyErr_Fetch(&type, &value, &traceback);
-#if (PY_VERSION_HEX >= 0x03070000) && (!defined(Py_LIMITED_API) || Py_LIMITED_API+0 >= 0x03080000)
-  {
-    PyObject *name = PyUnicode_FromString(SWIG_RUNTIME_MODULE);
-    module = name ? PyImport_GetModule(name) : 0;
-    SWIG_Py_XDECREF(name);
-  }
-#else
-  {
-    /* Not PyImport_GetModuleDict(), which is a fatal error once the interpreter has cleared its modules */
-    PyObject *modules = PySys_GetObject("modules");
-    module = modules ? PyDict_GetItemString(modules, SWIG_RUNTIME_MODULE) : 0;
-    SWIG_Py_XINCREF(module);
-  }
-#endif
-  if (module) {
-    PyObject *capsule = PyObject_GetAttrString(module, SWIGPY_INTERPRETER_CAPSULE_ATTR_NAME);
-    if (capsule) {
+  PyObject *capsule = SWIG_Python_FindRuntimeObject(SWIGPY_INTERPRETER_CAPSULE_ATTR_NAME);
+  if (capsule) {
+    if (PyCapsule_IsValid(capsule, SWIGPY_INTERPRETER_CAPSULE_NAME)) {
       SwigPyInterpreterData *data = (SwigPyInterpreterData *) PyCapsule_GetPointer(capsule, SWIGPY_INTERPRETER_CAPSULE_NAME);
       /* A record of any version is used, as a second record would hide the classes of the modules using the first */
-      if (data && data->id == SWIG_Python_InterpreterId())
+      if (data->id == SWIG_Python_InterpreterId())
         interp = data;
-      SWIG_Py_DECREF(capsule);
     }
-    SWIG_Py_DECREF(module);
+    SWIG_Py_DECREF(capsule);
   }
-  PyErr_Clear();
-  PyErr_Restore(type, value, traceback);
   return interp;
 }
 
@@ -549,7 +697,7 @@ SWIG_Python_NewInterpreterData(void) {
   if (interp)
     return interp;
   interp = Swig_InterpreterData_allocated;
-  while (interp && (interp->id != -1 || interp->capsule))
+  while (interp && (interp->id != SWIGPY_INTERPRETER_ID_RESET || interp->capsule))
     interp = interp->next;
   if (!interp) {
     interp = (SwigPyInterpreterData *) calloc(1, sizeof(SwigPyInterpreterData));
@@ -558,7 +706,7 @@ SWIG_Python_NewInterpreterData(void) {
       return NULL;
     }
     interp->version = SWIGPY_INTERPRETER_DATA_VERSION;
-    interp->id = -1;
+    interp->id = SWIGPY_INTERPRETER_ID_RESET;
     interp->next = Swig_InterpreterData_allocated;
     Swig_InterpreterData_allocated = interp;
   }
@@ -1156,7 +1304,8 @@ SwigPyClientData_New(PyObject* obj)
   return data;
 }
 
-/* Reset the class data, which releases a proxy class, so that another (sub-)interpreter can reuse it */
+/* Reset the class data, which releases a proxy class. The interpreter using it is kept, so that the class data is not reused
+   before the caller sets interp to NULL with the runtime lock held. */
 SWIGRUNTIME void
 SwigPyClientData_Clear(SwigPyClientData *data)
 {
@@ -1171,7 +1320,6 @@ SwigPyClientData_Clear(SwigPyClientData *data)
   data->destroy = 0;
   data->delargs = 0;
   data->pytype = 0;
-  data->interp = 0;
   if (proxy) {
     SWIG_Py_XDECREF(klass);
     SWIG_Py_XDECREF(newraw);
@@ -1187,40 +1335,52 @@ SwigPyClientData_Del(SwigPyClientData *data)
   free(data);
 }
 
-/* Set the proxy class obj of a type in the current (sub-)interpreter, 0 on success or -1 with an exception set */
+/* Set the proxy class obj of a type in the current (sub-)interpreter, 0 on success or -1 with an exception set. The class data
+   is made before taking the runtime lock, as making it runs Python code. With the lock held, it is then added to the list or
+   copied into the class data it replaces or reuses. A class it replaces is released once the lock is released. */
 SWIGRUNTIME int
 SWIG_Python_TypeNewClientData(swig_type_info *ty, PyObject *obj)
 {
   SwigPyInterpreterData *interp = SWIG_Python_InterpreterData();
-  /* A type with the class data of an equivalent type, which it was given by SWIG_TypeClientData(), starts a list of its own */
-  SwigPyClientData *data = ty->owndata ? (SwigPyClientData *) ty->clientdata : 0;
+  SwigPyClientData *created;
+  SwigPyClientData *data;
   SwigPyClientData *last = 0;
   SwigPyClientData *unused = 0;
+  SwigPyClientData replaced = {0, 0, 0, 0, 0, 0, 0, 0};
   if (!interp) {
     SWIG_Python_NoInterpreterData();
     return -1;
   }
+  created = SwigPyClientData_New(obj);
+  if (!created)
+    return -1;
+  SWIG_Python_LockRuntime();
+  /* A type with the class data of an equivalent type, which it was given by SWIG_TypeClientData(), starts a list of its own */
+  data = ty->owndata ? (SwigPyClientData *) ty->clientdata : 0;
   while (data && data->interp != interp) {
     if (!data->interp && !unused)
       unused = data;
     last = data;
     data = data->next;
   }
-  if (data) {
-    /* the class is set again in the same interpreter */
-    SwigPyClientData_Clear(data);
-  } else {
-    data = unused;
-  }
-  if (data)
-    return SwigPyClientData_Init(data, obj);
-  data = SwigPyClientData_New(obj);
+  /* The class data of the interpreter is replaced when the class is set again */
   if (!data)
-    return -1;
-  if (last) {
-    last->next = data;
+    data = unused;
+  if (data) {
+    replaced = *data;
+    created->next = data->next;
+    *data = *created;
+  } else if (last) {
+    last->next = created;
+    created = 0;
   } else {
-    SWIG_TypeNewClientData(ty, data);
+    SWIG_TypeNewClientData(ty, created);
+    created = 0;
+  }
+  SWIG_Python_UnlockRuntime();
+  if (created) {
+    SwigPyClientData_Clear(&replaced);
+    free(created);
   }
   return 0;
 }
@@ -1237,6 +1397,7 @@ SWIG_Python_SetBuiltinClientData(SwigPyClientData *data, PyTypeObject *pytype, i
     SWIG_Python_NoInterpreterData();
     return -1;
   }
+  SWIG_Python_LockRuntime();
   while (data && data->interp != interp) {
     if (!data->interp && !unused)
       unused = data;
@@ -1247,15 +1408,19 @@ SWIG_Python_SetBuiltinClientData(SwigPyClientData *data, PyTypeObject *pytype, i
     data = unused;
   if (!data) {
     data = (SwigPyClientData *)calloc(1, sizeof(SwigPyClientData));
-    if (!data) {
-      PyErr_NoMemory();
-      return -1;
-    }
-    last->next = data;
+    if (data)
+      last->next = data;
   }
-  data->pytype = pytype;
-  data->klass = klass ? (PyObject *)pytype : 0;
-  data->interp = interp;
+  if (data) {
+    data->pytype = pytype;
+    data->klass = klass ? (PyObject *)pytype : 0;
+    data->interp = interp;
+  }
+  SWIG_Python_UnlockRuntime();
+  if (!data) {
+    PyErr_NoMemory();
+    return -1;
+  }
   return 0;
 }
 
@@ -1266,6 +1431,7 @@ SWIG_Python_ClearClientDataList(SwigPyClientData *data)
   SwigPyClientData *next = data->next;
   data->next = 0;
   SwigPyClientData_Clear(data);
+  data->interp = 0;
   while (next) {
     data = next;
     next = data->next;
@@ -1311,8 +1477,37 @@ SWIG_Python_ReleaseInterpreterClasses(PyObject *classes_capsule)
   SWIG_Py_XDECREF(capsule);
 }
 
+/* Reset the class data of a (sub-)interpreter in every type of the modules in the list starting with head, which releases its
+   classes. Once that is done, a second call with unused set, which needs the runtime lock, lets other (sub-)interpreters reuse
+   the class data. */
+SWIGRUNTIME void
+SWIG_Python_ClearInterpreterClientData(swig_module_info *head, SwigPyInterpreterData *interp, int unused)
+{
+  swig_module_info *iter = head;
+  size_t i;
+  if (!head)
+    return;
+  do {
+    for (i = 0; i < iter->size; ++i) {
+      SwigPyClientData *data = (SwigPyClientData *) iter->types[i]->clientdata;
+      for (; data; data = data->next) {
+        if (data->interp == interp) {
+          if (unused) {
+            data->interp = 0;
+          } else {
+            SwigPyClientData_Clear(data);
+          }
+        }
+      }
+    }
+    iter = iter->next;
+  } while (iter != head);
+}
+
 /* The destructor of the capsule of the runtime data held by the owning wrappers of a (sub-)interpreter, which resets the class
-   data of the interpreter in every type and releases its runtime types, so that the record can be reused */
+   data of the interpreter in every type and releases its runtime types, so that the record can be reused. The Python objects
+   are released without the runtime lock, as releasing them can run Python code, such as another capsule destructor. Meanwhile
+   neither the record nor its class data can be reused, until they are made free for reuse with the lock held. */
 SWIGRUNTIME void
 SWIG_Python_DestroyInterpreterData(PyObject *capsule)
 {
@@ -1321,30 +1516,18 @@ SWIG_Python_DestroyInterpreterData(PyObject *capsule)
   PyObject *this_string = interp ? interp->this_string : 0;
   PyObject *type_cache = interp ? interp->type_cache : 0;
   swig_module_info *head = interp ? interp->modules : 0;
-  swig_module_info *iter = head;
   PyTypeObject *types[5];
   size_t i;
   if (!interp)
     return;
   /* The record is no longer found once its id is reset, so the code run by releasing a class does not use it */
-  interp->id = -1;
+  interp->id = SWIGPY_INTERPRETER_ID_RESETTING;
   interp->capsule = 0;
   interp->modules = 0;
   interp->module_capsule = 0;
   interp->this_string = 0;
   interp->type_cache = 0;
-  if (head) {
-    do {
-      for (i = 0; i < iter->size; ++i) {
-        SwigPyClientData *data = (SwigPyClientData *) iter->types[i]->clientdata;
-        for (; data; data = data->next) {
-          if (data->interp == interp)
-            SwigPyClientData_Clear(data);
-        }
-      }
-      iter = iter->next;
-    } while (iter != head);
-  }
+  SWIG_Python_ClearInterpreterClientData(head, interp, 0);
   types[0] = interp->object_type;
   types[1] = interp->packed_type;
   types[2] = interp->varlink_type;
@@ -1359,6 +1542,10 @@ SWIG_Python_DestroyInterpreterData(PyObject *capsule)
     SWIG_Py_XDECREF((PyObject *)types[i]);
   SWIG_Py_XDECREF(this_string);
   SWIG_Py_XDECREF(type_cache);
+  SWIG_Python_LockRuntime();
+  SWIG_Python_ClearInterpreterClientData(head, interp, 1);
+  interp->id = SWIGPY_INTERPRETER_ID_RESET;
+  SWIG_Python_UnlockRuntime();
   SWIG_Py_XDECREF(module_capsule);
 }
 
@@ -2596,14 +2783,28 @@ SWIG_Python_TypeCache(void) {
   return interp ? interp->type_cache : 0;
 }
 
-/* The capsule wrapping the module information is also kept in the state dict of the main interpreter, so that a module first
-   imported into a (sub-)interpreter using no other module joins the list of the modules of the other interpreters, which unifies
-   their types. The limited API has no PyInterpreterState_Main() to find the main interpreter and Python before 3.8 has no
-   PyInterpreterState_GetDict(). A module then starts a new list, joined to the other list but with its types not unified
-   when a module of the other list is imported. The capsule and even the state dict can be created by a sub-interpreter,
-   which they then outlive. */
-#if !defined(SWIG_LINK_RUNTIME) && !defined(Py_LIMITED_API) && PY_VERSION_HEX >= 0x03080000
+/* The capsule wrapping the module information is also kept where a module in any (sub-)interpreter finds it, so that a module
+   first imported into a (sub-)interpreter using no other module joins the list of the modules of the other interpreters, which
+   unifies their types. From Python 3.15, the swig_runtime_data module of the main interpreter holds it, as in any interpreter
+   using the types. A module in a sub-interpreter switches to the main interpreter to find the capsule or to create it there.
+   From Python 3.8 to 3.14, the state dict of the main interpreter holds it too, except with the limited API, which has no
+   PyInterpreterState_Main(). The capsule and even the state dict can then be created by a sub-interpreter, which they outlive.
+   Otherwise, such as before Python 3.8, which has no PyInterpreterState_GetDict(), a module starts a new list, joined to the
+   other list but with its types not unified when a module of the other list is imported. */
+#if !defined(SWIG_LINK_RUNTIME) && (defined(SWIGPY_RUNTIME_LOCK) || (!defined(Py_LIMITED_API) && PY_VERSION_HEX >= 0x03080000))
 # define SWIGPY_PROCESS_CAPSULE
+#endif
+
+#if defined(SWIGPY_PROCESS_CAPSULE) && defined(SWIGPY_RUNTIME_LOCK)
+
+/* Find the module capsule in the swig_runtime_data module of the current interpreter, the main interpreter, setting the
+   PyObject pointed to by capsule to a new reference or NULL. Always 0. */
+SWIGRUNTIME int
+SWIG_Python_FindMainModuleCapsule(void *capsule) {
+  *(PyObject **)capsule = SWIG_Python_FindRuntimeObject(SWIGPY_CAPSULE_ATTR_NAME);
+  return 0;
+}
+
 #endif
 
 SWIGRUNTIME swig_module_info *
@@ -2615,18 +2816,25 @@ SWIG_Python_GetModule(void *SWIGUNUSEDPARM(clientdata)) {
     type_pointer = SWIG_ReturnGlobalTypeList((void *)0);
   }
 #else
-  void *type_pointer = PyCapsule_Import(SWIGPY_CAPSULE_NAME, 0);
-  if (PyErr_Occurred()) {
-    PyErr_Clear();
-    type_pointer = (void *)0;
-  }
+  void *type_pointer = (void *)0;
+  /* Not PyCapsule_Import(), as the import system can run Python code, while SWIG_InitializeModule() calls this with the runtime
+     lock held */
+  PyObject *module_capsule = SWIG_Python_FindRuntimeObject(SWIGPY_CAPSULE_ATTR_NAME);
+  if (module_capsule && PyCapsule_IsValid(module_capsule, SWIGPY_CAPSULE_NAME))
+    type_pointer = PyCapsule_GetPointer(module_capsule, SWIGPY_CAPSULE_NAME);
+  SWIG_Py_XDECREF(module_capsule);
 #ifdef SWIGPY_PROCESS_CAPSULE
   /* The first module used in a (sub-)interpreter adds the capsule kept in the main interpreter */
   if (!type_pointer) {
-    PyObject *dict = PyInterpreterState_GetDict(PyInterpreterState_Main());
     PyObject *capsule = 0;
+#ifdef SWIGPY_RUNTIME_LOCK
+    if (SWIG_Python_InterpreterId() != 0)
+      SWIG_Python_CallInMainInterpreter(SWIG_Python_FindMainModuleCapsule, &capsule);
+#else
+    PyObject *dict = PyInterpreterState_GetDict(PyInterpreterState_Main());
     if (dict)
       SWIG_PyDict_GetItemStringRef(dict, SWIGPY_CAPSULE_NAME, &capsule);
+#endif
     if (capsule && PyCapsule_IsValid(capsule, SWIGPY_CAPSULE_NAME)) {
       type_pointer = PyCapsule_GetPointer(capsule, SWIGPY_CAPSULE_NAME);
       if (SWIG_Python_AddRuntimeObject(SWIGPY_CAPSULE_ATTR_NAME, capsule) != 0) {
@@ -2732,7 +2940,7 @@ SWIG_Python_ClearModule(swig_module_info *swig_module, PyObject *capsule) {
     interp = Swig_InterpreterData_allocated;
     Swig_InterpreterData_allocated = interp->next;
     /* A record still in use is left, as its capsule did not keep the capsule wrapping the module information */
-    if (interp->id == -1 && !interp->capsule)
+    if (interp->id == SWIGPY_INTERPRETER_ID_RESET && !interp->capsule)
       free(interp);
   }
 }
@@ -2803,9 +3011,56 @@ SWIG_Python_DestroyModule(PyObject *obj)
   }
 }
 
+#if defined(SWIGPY_PROCESS_CAPSULE) && defined(SWIGPY_RUNTIME_LOCK)
+
+typedef struct {
+  swig_module_info *swig_module;
+  PyObject *capsule;
+} SwigPyNewModuleCapsule;
+
+/* Add a new module capsule for the module information in new_capsule to the swig_runtime_data module of the main interpreter,
+   the current one, setting its capsule member to a new reference. 0 on success or -1 with an exception set. */
+SWIGRUNTIME int
+SWIG_Python_AddMainModuleCapsule(void *new_capsule) {
+  SwigPyNewModuleCapsule *new_module_capsule = (SwigPyNewModuleCapsule *) new_capsule;
+  PyObject *capsule = PyCapsule_New((void *) new_module_capsule->swig_module, SWIGPY_CAPSULE_NAME, 0);
+  if (!capsule)
+    return -1;
+  SWIG_Py_INCREF(capsule);
+  if (SWIG_Python_AddRuntimeObject(SWIGPY_CAPSULE_ATTR_NAME, capsule) != 0) {
+    SWIG_Py_DECREF(capsule);
+    SWIG_Py_DECREF(capsule);
+    return -1;
+  }
+  /* The destructor is only set once the capsule is added, so that it does not run if adding the capsule fails */
+  PyCapsule_SetDestructor(capsule, SWIG_Python_DestroyModule);
+  new_module_capsule->capsule = capsule;
+  return 0;
+}
+
+#endif
+
+/* A new capsule wrapping the module information, NULL with an exception set on failure. From Python 3.15, a module in a
+   sub-interpreter creates it in the main interpreter, whose swig_runtime_data module then holds it until the main interpreter
+   ends, after the sub-interpreters. */
+SWIGRUNTIME PyObject *
+SWIG_Python_NewModuleCapsule(swig_module_info *swig_module) {
+#if defined(SWIGPY_PROCESS_CAPSULE) && defined(SWIGPY_RUNTIME_LOCK)
+  if (SWIG_Python_InterpreterId() != 0) {
+    SwigPyNewModuleCapsule new_capsule;
+    new_capsule.swig_module = swig_module;
+    new_capsule.capsule = 0;
+    return SWIG_Python_CallInMainInterpreter(SWIG_Python_AddMainModuleCapsule, &new_capsule) == 0 ? new_capsule.capsule : 0;
+  }
+#endif
+  return PyCapsule_New((void *) swig_module, SWIGPY_CAPSULE_NAME, 0);
+}
+
 /* Add the capsule wrapping the module information to the swig_runtime_data module of the current (sub-)interpreter. A module
    already loaded into another (sub-)interpreter adds the capsule it uses there, as every (sub-)interpreter shares the types.
-   A new capsule is also kept in the state dict of the main interpreter. */
+   A new capsule is also kept where a module in another (sub-)interpreter finds it, see SWIGPY_PROCESS_CAPSULE.
+   SWIG_InitializeModule() calls this with the runtime lock held after SWIG_Python_GetModule() found no capsule, so that
+   modules first imported at the same time into different (sub-)interpreters do not each add a capsule. */
 SWIGRUNTIME void
 SWIG_Python_SetModule(swig_module_info *swig_module) {
   PyObject *pointer = Swig_Capsule_global;
@@ -2816,10 +3071,10 @@ SWIG_Python_SetModule(swig_module_info *swig_module) {
     return;
   }
   /* The destructor is only set once the capsule is added, so that it does not run if adding the capsule fails */
-  pointer = PyCapsule_New((void *) swig_module, SWIGPY_CAPSULE_NAME, 0);
+  pointer = SWIG_Python_NewModuleCapsule(swig_module);
   if (pointer) {
     if (SWIG_Python_AddRuntimeObject(SWIGPY_CAPSULE_ATTR_NAME, pointer) == 0) {
-#ifdef SWIGPY_PROCESS_CAPSULE
+#if defined(SWIGPY_PROCESS_CAPSULE) && !defined(SWIGPY_RUNTIME_LOCK)
       PyObject *dict = PyInterpreterState_GetDict(PyInterpreterState_Main());
       if (dict)
         PyDict_SetItemString(dict, SWIGPY_CAPSULE_NAME, pointer);

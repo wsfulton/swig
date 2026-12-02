@@ -8477,8 +8477,23 @@ However, this does not automatically make the code thread-safe for using in a fr
 the code being wrapped by SWIG to also be thread-safe.
 Users must also write thread-safe code and prevent unsafe shared mutation using either Python-level locking in
 Python code or using C/C++ native locking.
-Sub-interpreters are supported, except those running at the same time in different threads, which a module built with
-<tt>-nogil</tt> allows, see the next section, <a href="#Python_subinterpreters">Sub-interpreters</a>.
+Sub-interpreters are supported, but those running at the same time in different threads, which a module built with
+<tt>-nogil</tt> allows, only from Python 3.15, see the next section, <a href="#Python_subinterpreters">Sub-interpreters</a>.
+</p>
+
+<p>
+The SWIG runtime keeps C data that every SWIG module in the process shares, such as the list of the wrapped C/C++ types.
+A module changes it when it is imported, when a proxy class is created and when an interpreter ends.
+From Python 3.15, the SWIG runtime makes these changes one at a time with a lock shared by every SWIG module in the process.
+So threads can import modules built with <tt>-nogil</tt> at the same time.
+The modules can be built with any release of SWIG using the same runtime version, see the
+<a href="#Python_runtime_module">Python runtime module</a> section.
+The data is read without the lock, such as when converting a pointer.
+A thread using the wrapped types while another thread imports a module sharing some of these types can still find a type
+or a cast between types that the module has not finished setting up.
+Import the modules before starting the threads using them.
+Before Python 3.15, the changes are made without a lock, so import every module from one thread at a time, as threads
+importing modules at the same time could give the modules separate lists of the types or crash.
 </p>
 
 <p>
@@ -8595,7 +8610,10 @@ A <a href="#Python_free_threading">free threading</a> build of Python runs witho
 has imported supports this, such as a module built with <tt>-nogil</tt>.
 Its sub-interpreters, those created by <tt>Py_NewInterpreter()</tt> included, then run at the same time in different
 threads.
-Using a module built with <tt>-nogil</tt> in interpreters running at the same time is not supported.
+From Python 3.15, a module built with <tt>-nogil</tt> can be used in interpreters running at the same time, as the SWIG
+runtime changes the C data shared by the interpreters with a lock held.
+The <a href="#Python_free_threading">Free threading Python</a> section describes what the lock does not cover.
+Before Python 3.15, using a module built with <tt>-nogil</tt> in interpreters running at the same time is not supported.
 The SWIG runtime changes the C data shared by the interpreters without a lock, so an interpreter could lose a proxy class
 or the program could crash.
 </p>
@@ -8609,10 +8627,11 @@ With the <a href="#Python_stable_abi">Stable ABI</a>, it also needs <tt>Py_LIMIT
 Sub-interpreters are not supported with a module built for an older version, whose interpreters share the Python objects
 of the module, as with SWIG-4.5 and earlier.
 Build the module for a later version instead.
-With the Stable ABI or before Python 3.8, a module that no interpreter has imported yet does not share its runtime type
-data with the modules used by the other interpreters when it is the first SWIG module a sub-interpreter imports, as the
-runtime type data shared by the interpreters is kept in the main interpreter, which the Stable ABI cannot reach.
-Import a module that another interpreter uses first instead.
+Before Python 3.8, or with the Stable ABI before Python 3.15, a module that no interpreter has imported yet does not
+share its runtime type data with the modules used by the other interpreters when it is the first SWIG module a
+sub-interpreter imports, as the runtime type data shared by the interpreters is kept in the main interpreter, which the
+module cannot reach.
+Import a module that another interpreter uses first instead, or build the module for Python 3.15 or later.
 Sub-interpreters cannot be used with <tt>-builtin</tt> when <tt>SWIG_NO_HEAPTYPES</tt> is defined, as the static
 types of the wrapped classes are shared by every interpreter.
 Calling <tt>Py_Initialize()</tt> again after <tt>Py_FinalizeEx()</tt> is not supported when <tt>SWIG_NO_HEAPTYPES</tt>

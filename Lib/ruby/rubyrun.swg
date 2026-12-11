@@ -181,7 +181,8 @@ static void SWIG_Ruby_mark_swig_type(void *data) {
  * SWIG_Ruby_free_swig_type()
  *
  * Generic free callback for the TypedData wrapper. It forwards to the per-object
- * free function recorded in the wrapper, if one was set, then frees the wrapper.
+ * free function recorded in the wrapper, if one was set. Before Ruby 3.3 it then
+ * frees the wrapper. Ruby 3.3 and later free it themselves, see SWIG_RUBY_TYPED_DATA_FLAGS.
  * --------------------------------------------------------------------------- */
 static void SWIG_Ruby_free_swig_type(void *data) {
   struct swig_ruby_wrapped_object *wrobj = (struct swig_ruby_wrapped_object *)data;

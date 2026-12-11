@@ -7,6 +7,18 @@ the issue number to the end of the URL: https://github.com/swig/swig/issues/
 Version 4.6.0 (in progress)
 ===========================
 
+2026-12-11: wsfulton
+            [Ruby] #3616 Fix the ruby_typeddata_embedded testcase for Ruby 4.1. It failed with:
+
+              FAILED: false - wrapper should be embedded on Ruby >= 3.3
+
+            Ruby 4.1 only embeds the data of an object in the object slot if the free function of its
+            type is declared thread safe. The free function of a SWIG object runs destructors and
+            %freefunc functions, which cannot promise this. Ruby 4.1 therefore allocates the wrapper of
+            a SWIG object separately, as Ruby 3.2 and earlier do. It is still freed with the object. The
+            testcase no longer gives a deprecation warning for RTYPEDDATA_EMBEDDED_P, which Ruby 4.1
+            makes internal only.
+
 2026-12-08: wsfulton
             [Python] Fix a data race with -threads in the incr(), decr() and advance() methods and
             the +, -, += and -= operators of an STL container iterator. Their wrappers released the

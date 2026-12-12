@@ -43,6 +43,14 @@ static void reinitialize_at_exit() {
       _Exit(1);
   }
 }
+
+/* Exit the process with 1 if a Counted object is still alive, run by Py_AtExit() after Python has ended */
+static void check_counted_deleted() {
+  if (counted_live != 0) {
+    fprintf(stderr, "%d Counted objects not deleted\n", counted_live);
+    _Exit(1);
+  }
+}
 %}
 
 %inline %{
@@ -100,6 +108,8 @@ struct Counted {
   ~Counted() { --counted_live; }
 };
 int live_counted() { return counted_live; }
+/* Make the process exit with 1 if a Counted object is still alive after Python has ended. Only for a separate process. */
+void check_counted_deleted_at_exit() { Py_AtExit(check_counted_deleted); }
 
 /* Run code in a new legacy sub-interpreter and end it, as an application embedding Python does. Returns 0, or -1 after printing the exception the code raised. */
 int run_in_subinterpreter(const char *code) {

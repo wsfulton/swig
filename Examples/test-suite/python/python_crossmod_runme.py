@@ -1,4 +1,5 @@
 import gc
+import subprocess
 import sys
 from swig_test_utils import swig_check
 import python_crossmod_a
@@ -85,3 +86,18 @@ swig_check(python_crossmod_b.cvar.d_destroyed, destroyed + 1)
 gc.collect()
 if not python_crossmod_a.is_python_builtin():
     swig_check(sys.getrefcount(python_crossmod_b.D), class_refs - 3)
+
+# An object of the second module alive as Python ends is deleted, in another process as Python cannot end in this one
+child = """
+import sys
+sys.path[:] = {path!r}
+import python_crossmod_a
+import python_crossmod_b
+python_crossmod_b.check_d_deleted_at_exit()
+# The method puts the globals, which hold the object, in a reference cycle with the class, so the garbage collector frees them all as Python ends
+class SubD(python_crossmod_b.D):
+    def method(self):
+        pass
+sub_d = SubD()
+""".format(path=sys.path)
+swig_check(subprocess.call([sys.executable, "-c", child]), 0)

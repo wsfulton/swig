@@ -1,5 +1,6 @@
+import subprocess
 import sys
-from swig_test_utils import swig_check
+from swig_test_utils import swig_assert, swig_check
 import python_multi_subinterpreter_a
 
 # A module first imported into a sub-interpreter shares the types of the modules of the other interpreters, except with the limited API or before 3.8
@@ -47,3 +48,23 @@ if python_multi_subinterpreter_a.interpreter_ids():
 if shared:
     swig_check(python_multi_subinterpreter_b.sub_value(python_multi_subinterpreter_a.make_sub(7)), 7)
     swig_check(type(python_multi_subinterpreter_b.make_sub_b(8)) is python_multi_subinterpreter_a.Sub, True)
+
+# An object of python_multi_subinterpreter_c alive as Python ends is deleted after a sub-interpreter whose first module was python_multi_subinterpreter_c ended, in another process as Python cannot end in this one
+if not python_multi_subinterpreter_a.static_builtin_types():
+    child = """
+import sys
+sys.path[:] = {path!r}
+import python_multi_subinterpreter_a
+import python_multi_subinterpreter_c
+if python_multi_subinterpreter_a.run_in_subinterpreter("import sys; sys.path[:] = %r; import python_multi_subinterpreter_c" % (sys.path,)) != 0:
+    raise RuntimeError("sub-interpreter failed")
+# The method puts the globals, which hold the object, in a reference cycle with the class, so the garbage collector frees them all as Python ends
+class SubOther(python_multi_subinterpreter_c.Other):
+    def method(self):
+        pass
+sub_other = SubOther(1)
+""".format(path=sys.path)
+    child_process = subprocess.Popen([sys.executable, "-c", child], stderr=subprocess.PIPE)
+    child_err = child_process.communicate()[1].decode()
+    swig_check(child_process.returncode, 0)
+    swig_assert("Exception ignored" not in child_err, child_err)

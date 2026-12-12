@@ -87,3 +87,17 @@ python_subinterpreter.leak_reference(python_subinterpreter.Sub(1).this)
 python_subinterpreter.reinitialize_and_exit({reinit!r})
 """.format(path=sys.path, reinit=reinit)
     swig_check(subprocess.call([sys.executable, "-c", child]), 0)
+
+# The objects alive as Python ends are deleted, in another process as Python cannot end in this one
+child = """
+import sys
+sys.path[:] = {path!r}
+import python_subinterpreter
+python_subinterpreter.check_counted_deleted_at_exit()
+# The method puts the globals, which hold the object, in a reference cycle with the class, so the garbage collector frees them all as Python ends
+class SubCounted(python_subinterpreter.Counted):
+    def method(self):
+        pass
+sub_counted = SubCounted()
+""".format(path=sys.path)
+swig_check(subprocess.call([sys.executable, "-c", child]), 0)

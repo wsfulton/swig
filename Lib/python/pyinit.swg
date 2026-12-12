@@ -260,6 +260,9 @@ SWIGINTERN int SWIG_mod_exec(PyObject *m) {
 #endif
   if (!SWIG_This() || !SWIG_Python_TypeCache() || !SwigPyPacked_Type() || !SwigVarLink_Type() || !SwigPyObject_Type())
     return -1;
+#if defined(SWIGPYTHON_BUILTIN) && defined(Py_LIMITED_API)
+  SWIG_Python_AddObjectDealloc(interp->object_type);
+#endif
 
   /* Fix SwigMethods to carry the callback ptrs when needed */
   SWIG_Python_FixMethods(SwigMethods, swig_const_table, swig_types, swig_type_initial);

@@ -1449,6 +1449,43 @@ SWIG_Python_IsRuntimeType(PyTypeObject *type, const char *name) {
 }
 #endif
 
+#if defined(SWIGPYTHON_BUILTIN) && defined(Py_LIMITED_API)
+/* The most SwigPyObject types, each made by a different module, whose tp_dealloc is kept in Swig_ObjectDeallocs_global */
+#define SWIGPY_OBJECT_DEALLOCS_MAX 8
+
+/* The tp_dealloc of the SwigPyObject type of each (sub-)interpreter this module was imported into, which another module can have made */
+static destructor Swig_ObjectDeallocs_global[SWIGPY_OBJECT_DEALLOCS_MAX];
+
+/* Keep the tp_dealloc of the SwigPyObject type object_type in Swig_ObjectDeallocs_global, if it is not there yet and there is room */
+SWIGINTERN void
+SWIG_Python_AddObjectDealloc(PyTypeObject *object_type) {
+  destructor dealloc = (destructor)PyType_GetSlot(object_type, Py_tp_dealloc);
+  int i;
+  for (i = 0; i < SWIGPY_OBJECT_DEALLOCS_MAX; ++i) {
+    if (Swig_ObjectDeallocs_global[i] == dealloc)
+      return;
+    if (!Swig_ObjectDeallocs_global[i]) {
+      Swig_ObjectDeallocs_global[i] = dealloc;
+      return;
+    }
+  }
+}
+
+/* Return 1 if type is a SwigPyObject type whose tp_dealloc is kept in Swig_ObjectDeallocs_global, or 0 otherwise. Unlike the name,
+   which needs the dict of the type for its __module__, the tp_dealloc of a type is still there when the garbage collector has cleared
+   the type before freeing its objects, such as when Python ends. */
+SWIGINTERN int
+SWIG_Python_IsObjectDealloc(PyTypeObject *type) {
+  destructor dealloc = (destructor)PyType_GetSlot(type, Py_tp_dealloc);
+  int i;
+  for (i = 0; i < SWIGPY_OBJECT_DEALLOCS_MAX && Swig_ObjectDeallocs_global[i]; ++i) {
+    if (Swig_ObjectDeallocs_global[i] == dealloc)
+      return 1;
+  }
+  return 0;
+}
+#endif
+
 SWIGRUNTIMEINLINE int
 SwigPyObject_Check(PyObject *obj) {
   /* SwigPyObject_Type() is not used, as it creates the type if it does not exist yet and can set an exception. No object can be of a type not created yet. */
@@ -1456,14 +1493,14 @@ SwigPyObject_Check(PyObject *obj) {
   PyTypeObject *target_tp = interp ? interp->object_type : 0;
   PyTypeObject *obj_type = Py_TYPE(obj);
 #ifdef SWIGPYTHON_BUILTIN
-  /* Only builtin types have SwigPyObject as a base type. The base is found by name for an object of another (sub-)interpreter,
-     or one freed after the runtime data of its interpreter, such as by its destructor. */
+  /* Only builtin types have SwigPyObject as a base type. The base is found without the runtime data for an object of another
+     (sub-)interpreter, or one freed after the runtime data of its interpreter, such as by its destructor. */
   if (target_tp && PyType_IsSubtype(obj_type, target_tp))
     return 1;
 #ifdef Py_LIMITED_API
   /* SwigPyObject and the classes derived from it are all heap types with the limited API */
   for (; obj_type && PyType_HasFeature(obj_type, Py_TPFLAGS_HEAPTYPE); obj_type = (PyTypeObject *)PyType_GetSlot(obj_type, Py_tp_base)) {
-    if (SWIG_Python_IsRuntimeType(obj_type, "SwigPyObject"))
+    if (SWIG_Python_IsObjectDealloc(obj_type) || SWIG_Python_IsRuntimeType(obj_type, "SwigPyObject"))
       return 1;
   }
 #else

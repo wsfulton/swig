@@ -229,6 +229,11 @@ def make_chained_pair_cycle():
   a.attr, b.attr = b, a
 
 
+def make_chained_returned_self_cycle():
+  obj = Chained.make()
+  obj.attr = obj
+
+
 def make_chained_sub_class_cycle():
   class HeldSub(Chained):
     instances = []
@@ -248,6 +253,7 @@ def make_chained_sub_pair_cycle():
 for factory, expected in ((make_chained, 1),
                           (make_chained_self_cycle, 1),
                           (make_chained_pair_cycle, 2),
+                          (make_chained_returned_self_cycle, 1),
                           (make_chained_sub_class_cycle, 1),
                           (make_chained_sub_self_cycle, 1),
                           (make_chained_sub_pair_cycle, 2)):
@@ -257,6 +263,6 @@ for factory, expected in ((make_chained, 1),
   swig_check(cvar.ChainedDestroyedCount - before, expected)
 
 if is_python_builtin() and sys.version_info >= (3, 9):
-  for obj in (Chained(), ChainedSub()):
+  for obj in (Chained(), Chained.make(), ChainedSub()):
     if type(obj).__flags__ & Py_TPFLAGS_HEAPTYPE:
       swig_assert(obj in gc.get_referrers(type(obj)), "{} not found as referring to its type".format(obj))

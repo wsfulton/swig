@@ -2471,6 +2471,7 @@ SWIG_Python_NewPointerObj(PyObject *self, void *ptr, swig_type_info *type, int f
      initialized after the class data is released at the end of the interpreter, such as by a __del__ method */
   if ((clientdata && clientdata->pytype) || ((flags & SWIG_BUILTIN_TP_INIT) && !((SwigPyObject *)self)->ptr)) {
     SwigPyObject *newobj;
+    int track = 0;
     if (flags & SWIG_BUILTIN_TP_INIT) {
       newobj = (SwigPyObject*) self;
       if (newobj->ptr) {
@@ -2491,21 +2492,13 @@ SWIG_Python_NewPointerObj(PyObject *self, void *ptr, swig_type_info *type, int f
         newobj->capsule = 0;
       }
     } else {
-      if (PyType_IS_GC(clientdata->pytype)) {
-        newobj = PyObject_GC_New(SwigPyObject, clientdata->pytype);
-        if (newobj) {
-          newobj->swigdict = 0;
-          newobj->weakreflist = 0;
-          newobj->capsule = 0;
-          PyObject_GC_Track(newobj);
-        }
-      } else {
-        newobj = PyObject_New(SwigPyObject, clientdata->pytype);
-        if (newobj) {
-          newobj->swigdict = 0;
-          newobj->weakreflist = 0;
-          newobj->capsule = 0;
-        }
+      /* A garbage collected object is tracked once its members are set, as tracking it visits them in a debug build of Python */
+      track = PyType_IS_GC(clientdata->pytype);
+      newobj = track ? PyObject_GC_New(SwigPyObject, clientdata->pytype) : PyObject_New(SwigPyObject, clientdata->pytype);
+      if (newobj) {
+        newobj->swigdict = 0;
+        newobj->weakreflist = 0;
+        newobj->capsule = 0;
       }
     }
     if (newobj) {
@@ -2513,6 +2506,8 @@ SWIG_Python_NewPointerObj(PyObject *self, void *ptr, swig_type_info *type, int f
       newobj->ty = type;
       newobj->own = own;
       newobj->next = 0;
+      if (track)
+        PyObject_GC_Track(newobj);
       return (PyObject*) newobj;
     }
     return SWIG_Py_Void();

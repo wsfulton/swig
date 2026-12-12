@@ -2676,6 +2676,12 @@ typedef in this case.
 </p>
 
 <p>
+The builtin types are garbage collected, so that the garbage collector frees objects in a reference cycle through their attributes.
+A type given its own <tt>tp_dealloc</tt> function with %feature("python:tp_dealloc") is not garbage collected,
+as the function frees an object that the garbage collector does not track.
+</p>
+
+<p>
 If, instead, you want to dispatch to an instance method, you can
 use %feature("python:slot").  For example:
 </p>

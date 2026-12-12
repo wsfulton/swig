@@ -7,6 +7,18 @@ the issue number to the end of the URL: https://github.com/swig/swig/issues/
 Version 4.6.0 (in progress)
 ===========================
 
+2026-12-12: jschueller, wsfulton
+            [Python] #3632 Fix -builtin objects in a reference cycle through their attributes, which
+            were never freed, so their C++ destructors were never called. For example the object in:
+
+              obj = Foo()
+              obj.attr = obj
+              del obj
+
+            The -builtin types are now garbage collected. A type given its own tp_dealloc function with
+            %feature("python:tp_dealloc") is not garbage collected, as before, as the function frees an
+            object that the garbage collector does not track.
+
 2026-12-11: wsfulton
             [Ruby] #3616 Fix the ruby_typeddata_embedded testcase for Ruby 4.1. It failed with:
 

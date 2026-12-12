@@ -103,6 +103,7 @@ struct ExceptionHashFunction {
 #if defined(SWIGPYTHON_BUILTIN)
 %feature("python:tp_dealloc") Dealloc1 "Dealloc1Destroyer"
 %feature("python:tp_dealloc") Dealloc2 "Dealloc2Destroyer"
+%feature("python:tp_dealloc") Dealloc4 "Dealloc4Destroyer"
 %feature("python:slot", "tp_dealloc", functype="destructor") Dealloc3::Destroyer;
 #endif
 
@@ -110,6 +111,7 @@ struct ExceptionHashFunction {
 static int Dealloc1CalledCount = 0;
 static int Dealloc2CalledCount = 0;
 static int Dealloc3CalledCount = 0;
+static int Dealloc4CalledCount = 0;
 
 struct Dealloc1 {
 };
@@ -122,44 +124,32 @@ struct Dealloc3 {
     delete this;
   }
 };
+// A class with its own tp_dealloc whose base is garbage collected
+struct Dealloc4Base {
+  virtual ~Dealloc4Base() {}
+};
+struct Dealloc4 : Dealloc4Base {
+};
 %}
 
 %{
 void Dealloc1Destroyer(PyObject *v) {
   SwigPyObject *sobj = (SwigPyObject *) v;
-  PyTypeObject *tp = Py_TYPE(v);
-  if (PyType_IS_GC(tp))
-    PyObject_GC_UnTrack(v);
-  SwigPyObject_ClearWeakRefs(sobj);
-  SWIG_Py_XDECREF(sobj->swigdict);
   Dealloc1 *p = (Dealloc1 *)sobj->ptr;
   delete p;
   Dealloc1CalledCount++;
-  SWIG_Py_XDECREF(sobj->next);
-  if (PyType_IS_GC(tp)) {
-    PyObject_GC_Del(v);
-  } else {
-    PyObject_Free(v);
-  }
-  SWIG_PyType_DeallocRelease(tp);
 }
 void Dealloc2Destroyer(PyObject *v) {
   SwigPyObject *sobj = (SwigPyObject *) v;
-  PyTypeObject *tp = Py_TYPE(v);
-  if (PyType_IS_GC(tp))
-    PyObject_GC_UnTrack(v);
-  SwigPyObject_ClearWeakRefs(sobj);
-  SWIG_Py_XDECREF(sobj->swigdict);
   Dealloc2 *p = (Dealloc2 *)sobj->ptr;
   delete p;
   Dealloc2CalledCount++;
-  SWIG_Py_XDECREF(sobj->next);
-  if (PyType_IS_GC(tp)) {
-    PyObject_GC_Del(v);
-  } else {
-    PyObject_Free(v);
-  }
-  SWIG_PyType_DeallocRelease(tp);
+}
+void Dealloc4Destroyer(PyObject *v) {
+  SwigPyObject *sobj = (SwigPyObject *) v;
+  Dealloc4 *p = (Dealloc4 *)sobj->ptr;
+  delete p;
+  Dealloc4CalledCount++;
 }
 %}
 

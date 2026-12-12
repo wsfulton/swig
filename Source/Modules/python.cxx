@@ -5068,8 +5068,11 @@ public:
     // the SwigPyObject base's docstring instead of returning "" like the non-builtin proxy does.
     String *quoted_tp_doc_str = user_tp_doc ? NewStringf("\"%s\"", user_tp_doc) : NewString("\"\"");
     String *tp_init = NewString(builtin_tp_init ? Char(builtin_tp_init) : Swig_directorclass(n) ? "0" : "SwigPyBuiltin_BadInit");
-    String *tp_flags = NewString("Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE|Py_TPFLAGS_CHECKTYPES|Py_TPFLAGS_HAVE_GC");
-    String *tp_flags_py3 = NewString("Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE|Py_TPFLAGS_HAVE_GC");
+    String *tp_flags = NewString("Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE|Py_TPFLAGS_CHECKTYPES");
+    String *tp_flags_py3 = NewString("Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE");
+    // A class given its own tp_dealloc is not garbage collected, as the function frees an object the garbage collector does not track
+    if (!GetFlag(n, "python:user_tp_dealloc"))
+      Append(tp_flags_py3, "|Py_TPFLAGS_HAVE_GC");
 
     static String *tp_basicsize = NewStringf("sizeof(SwigPyObject)");
     static String *tp_dictoffset_default = NewString("offsetof(SwigPyObject, swigdict)");
@@ -5513,6 +5516,10 @@ public:
     }
 
     if (builtin) {
+      // The destructor sets feature:python:tp_dealloc too, so whether the user gave the class its own tp_dealloc is only known here
+      if (Getattr(n, "feature:python:tp_dealloc"))
+        SetFlag(n, "python:user_tp_dealloc");
+
       List *baselist = Getattr(n, "bases");
       Node *base_node = NULL;
       if (baselist && Len(baselist) > 0) {

@@ -68,6 +68,14 @@ if is_python_builtin():
   if cvar.Dealloc3CalledCount != 1:
     raise RuntimeError("count should be 1")
 
+  d = Dealloc4()
+  del d
+  swig_check(cvar.Dealloc4CalledCount, 1)
+
+  # The garbage collector does not track the object a tp_dealloc function given by the user frees, so it does not free it again
+  gc.collect()
+  swig_check((cvar.Dealloc1CalledCount, cvar.Dealloc2CalledCount, cvar.Dealloc3CalledCount, cvar.Dealloc4CalledCount), (1, 1, 1, 1))
+
   # A -builtin class instance takes no reference on the runtime data, also when given ownership, as a tp_dealloc function would not release it
   d = Dealloc1()
   d.thisown = 0

@@ -32,6 +32,12 @@ template<int N> struct HolderParm {
 
 // A decltype SWIG cannot deduce has the template argument substituted into it, so the wrapper still compiles.
 #pragma SWIG nowarn=SWIGWARN_CPP11_DECLTYPE
+#ifdef SWIGPYTHON
+// Undeduced8().successor() returns an object of a type SWIG knows nothing about and cannot delete
+%begin %{
+#define SWIG_PYTHON_SILENT_MEMLEAK
+%}
+#endif
 %inline %{
 template<int N> struct Undeduced {
   auto successor() const -> decltype(N + 1) { return N + 1; }

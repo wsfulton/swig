@@ -197,6 +197,9 @@ jobs:
           VER: '3.13'
           CSTD: gnu99
         - SWIGLANG: python
+          VER: '3.14'
+          CSTD: gnu99
+        - SWIGLANG: python
           VER: '3.8'
           PY_ABI_VER: '3.5'
         - SWIGLANG: python
@@ -207,55 +210,55 @@ jobs:
           VER: '3.11'
           PY_ABI_VER: '3.11'
         - SWIGLANG: python
-          VER: '3.14'
-          PY_ABI_VER: '3.14'
+          VER: '3.15'
+          PY_ABI_VER: '3.15'
           CSTD: gnu99
         - SWIGLANG: python
           VER: '3.10'
           PY_ABI_VER: '3.10'
           SWIG_FEATURES: -builtin
         - SWIGLANG: python
-          VER: '3.14'
+          VER: '3.15'
           PY_ABI_VER: '3.10'
           CSTD: gnu99
           SWIG_FEATURES: -builtin
         - SWIGLANG: python
-          VER: '3.14'
-          PY_ABI_VER: '3.14'
+          VER: '3.15'
+          PY_ABI_VER: '3.15'
           CSTD: gnu99
           SWIG_FEATURES: -builtin
         - SWIGLANG: python
-          VER: '3.14'
+          VER: '3.15'
           CSTD: gnu99
         - SWIGLANG: python
-          VER: '3.14'
+          VER: '3.15'
           CSTD: gnu99
           SWIG_FEATURES: -typehints
         - SWIGLANG: python
-          VER: '3.14'
+          VER: '3.15'
           CSTD: gnu99
           SWIG_FEATURES: -pyi -typehints
         - SWIGLANG: python
-          VER: '3.14'
+          VER: '3.15'
           CSTD: gnu99
           SWIG_FEATURES: -builtin -typehints
         - SWIGLANG: python
-          VER: '3.14'
+          VER: '3.15'
           CSTD: gnu99
           SWIG_FEATURES: -builtin -pyi -typehints
         - SWIGLANG: python
-          VER: '3.14'
+          VER: '3.15'
           CSTD: gnu99
           SWIG_FEATURES: -threads
         - SWIGLANG: python
-          VER: '3.14-dbg'
+          VER: '3.15-dbg'
           CSTD: gnu99
         - SWIGLANG: python
-          VER: '3.14'
+          VER: '3.15'
           CSTD: gnu99
           SWIG_FEATURES: -nogil  # Test that -nogil has no effect on non-free-threading Python
         - SWIGLANG: python
-          VER: '3.14t'
+          VER: '3.15t'
           CSTD: gnu99
           SWIG_FEATURES: -nogil
         - SWIGLANG: python
@@ -266,18 +269,11 @@ jobs:
         - SWIGLANG: python
           SWIG_FEATURES: -builtin -O
         - SWIGLANG: python
-          VER: '3.14'
+          VER: '3.15'
           SWIG_FEATURES: -builtin
         - SWIGLANG: python
-          VER: '3.14'
+          VER: '3.15'
           SWIG_FEATURES: -builtin -O
-        - SWIGLANG: python
-          VER: '3.15'
-          continue-on-error: true
-        - SWIGLANG: python
-          VER: '3.15'
-          SWIG_FEATURES: -builtin
-          continue-on-error: true
         - SWIGLANG: r
           os: ubuntu-24.04
         - SWIGLANG: ruby

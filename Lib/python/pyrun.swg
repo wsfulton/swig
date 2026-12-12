@@ -1586,8 +1586,6 @@ SwigPyObject_dealloc(PyObject *v)
   SwigPyObject *sobj = (SwigPyObject *) v;
   PyTypeObject *tp = Py_TYPE(v);
   PyObject *next = sobj->next;
-  if (PyType_IS_GC(tp))
-    PyObject_GC_UnTrack(v);
   /* Release the capsule last as it must outlive the use of the type's data below. It is taken out of the wrapper first,
      so that the destructor wrapper disowning the wrapper does not release it. */
   PyObject *capsule = sobj->capsule;

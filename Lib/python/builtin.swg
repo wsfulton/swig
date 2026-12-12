@@ -23,12 +23,14 @@ SWIG_PyNumber_AsPyHash(PyObject *obj) {
   return PyErr_Occurred() ? -1 : result;
 }
 
-/* Visit the instance dict and the chained SwigPyObjects for the cyclic
-   garbage collector. The dict holds arbitrary Python references, such as
-   'obj.attr = obj', which must be visible to the collector. */
+/* The tp_traverse of a -builtin class, visiting the instance dict and the chained objects. It also visits the reference an
+   instance holds on its heap type, as Python expects from 3.9 and as subtype_traverse() leaves to a heap base type. */
 SWIGINTERN int
 SwigPyBuiltin_traverse(PyObject *self, visitproc visit, void *arg) {
   SwigPyObject *sobj = (SwigPyObject *)self;
+#if defined(SWIG_HEAPTYPES) && PY_VERSION_HEX >= 0x03090000
+  Py_VISIT(Py_TYPE(self));
+#endif
   Py_VISIT(sobj->swigdict);
   Py_VISIT(sobj->next);
   return 0;

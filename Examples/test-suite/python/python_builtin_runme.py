@@ -210,7 +210,7 @@ if is_python_builtin():
   gc.collect()
   swig_check(rogc_ref(), None)
 
-# Test 14 objects in a reference cycle through __dict__ are collected (gh-3632)
+# Test 14 objects in a reference cycle through __dict__ are collected and an object is a referrer of its heap type (#3632)
 class ChainedSub(Chained):
   pass
 
@@ -229,6 +229,12 @@ def make_chained_pair_cycle():
   a.attr, b.attr = b, a
 
 
+def make_chained_sub_class_cycle():
+  class HeldSub(Chained):
+    instances = []
+  HeldSub.instances.append(HeldSub())
+
+
 def make_chained_sub_self_cycle():
   obj = ChainedSub()
   obj.attr = obj
@@ -242,6 +248,7 @@ def make_chained_sub_pair_cycle():
 for factory, expected in ((make_chained, 1),
                           (make_chained_self_cycle, 1),
                           (make_chained_pair_cycle, 2),
+                          (make_chained_sub_class_cycle, 1),
                           (make_chained_sub_self_cycle, 1),
                           (make_chained_sub_pair_cycle, 2)):
   before = cvar.ChainedDestroyedCount
@@ -249,6 +256,7 @@ for factory, expected in ((make_chained, 1),
   gc.collect()
   swig_check(cvar.ChainedDestroyedCount - before, expected)
 
-if is_python_builtin():
-  Py_TPFLAGS_HAVE_GC = 1 << 14
-  swig_assert(type(Chained).__flags__ & Py_TPFLAGS_HAVE_GC, "Chained is not garbage collected")
+if is_python_builtin() and sys.version_info >= (3, 9):
+  for obj in (Chained(), ChainedSub()):
+    if type(obj).__flags__ & Py_TPFLAGS_HEAPTYPE:
+      swig_assert(obj in gc.get_referrers(type(obj)), "{} not found as referring to its type".format(obj))

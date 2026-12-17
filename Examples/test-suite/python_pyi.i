@@ -30,6 +30,9 @@ import collections.abc
 %typemap(pytyping, out="int") int writable, int readonly_value, const int constant_value "typing.Union[int, float]"
 %feature("python:annotations", "0") Members::untyped_value;
 
+// Overload declarations are positional-only, unless python:annotations:nomarkers turns the parameter markers off
+%feature("python:annotations:nomarkers") overloaded_nomarkers;
+
 // python:stub:skip leaves out the automatic stub declaration, so that %pythonstubcode can replace it
 %feature("python:stub:skip") skip_hidden;
 %feature("python:stub:skip") skip_visible;
@@ -76,6 +79,13 @@ struct Members {
   const int constant_value;
   const int untyped_value;
 };
+
+short overloaded() { return 42; }
+short overloaded(short a) { return a + 1; }
+short overloaded(short a, short b) { return a + b; }
+short not_overloaded(short a, short b) { return a + b; }
+short overloaded_nomarkers(short a) { return a; }
+short overloaded_nomarkers(short a, short b) { return a + b; }
 
 int skip_hidden(int n) { return n + 1; }
 int skip_replaced(int n) { return n * 2; }

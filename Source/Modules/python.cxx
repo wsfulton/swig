@@ -2677,6 +2677,27 @@ public:
    *   "body":   the colon and the body
    * ------------------------------------------------------------ */
 
+  /* ------------------------------------------------------------
+   * hasBaseClassMethod()
+   *
+   * Is there a public method with the same Python name in any base class of
+   * the class containing method n?
+   * ------------------------------------------------------------ */
+
+  bool hasBaseClassMethod(Node *n) {
+    Node *cls = Swig_methodclass(n);
+    List *bases = cls ? Getattr(cls, "allbases") : 0;
+    String *symname = Getattr(n, "sym:name");
+    for (Iterator b = First(bases); b.item; b = Next(b)) {
+      for (Node *c = firstChild(b.item); c; c = nextSibling(c)) {
+        if (Equal(nodeType(c), "cdecl") && SwigType_isfunction(Getattr(c, "decl")) && Equal(Getattr(c, "sym:name"), symname) && !GetFlag(c, "feature:ignore") &&
+            is_public(c))
+          return true;
+      }
+    }
+    return false;
+  }
+
   Hash *makeOverloadDeclaration(Node *n, const String *name, bool is_classmethod, bool is_staticmethod, bool has_return = true) {
     if (getTypeAnnotationMode(n) == TYPE_ANNOTATION_NONE && !anyOverloadIsAnnotated(n))
       return NULL;
@@ -2707,9 +2728,14 @@ public:
     const char *tab = (is_classmethod || is_staticmethod) ? tab4 : "";
     String *head = NewStringf("def %s(", name);
 
-    // Add '/' here to indicate that the previous arguments are positional.
-    // Otherwise, they could be key-value arguments, which isn't the case in the real function.
-    if (Len(parms) != 0 && Getattr(n, "feature:python:annotations:positional-only-overloads"))
+    // Add the '/' parameter marker to make the parameters positional-only, as the dispatcher does not accept keyword
+    // arguments. It needs Python 3.8 or later, so python:annotations:nomarkers turns it off, like novar for variable
+    // annotations. A *args parameter list is positional-only already and cannot be followed by '/', and 'self' alone
+    // needs no parameter marker.
+    // A method that hides a base class method stays assignable to it, as the base class method accepts keyword arguments.
+    bool member = is_classmethod || is_staticmethod;
+    if (Len(parms) != 0 && !Equal(parms, "self") && !is_pyargs_dispatcher(n, true) && !GetFlag(n, "feature:python:annotations:nomarkers") &&
+        !(member && hasBaseClassMethod(n)))
       Append(parms, ", /");
     Append(parms, ")");
 

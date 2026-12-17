@@ -2667,10 +2667,17 @@ public:
    * makeOverloadDeclaration()
    *
    * Create a declaration with @typing.overload for n if that's
-   * necessary for this function.
+   * necessary for this function. The declaration is returned in
+   * parts, see emitTypingOverloadDeclarations():
+   *   "head":   "def name(", after any decorators
+   *   "indent": the indentation
+   *   "static": set for a static method
+   *   "parms":  the parameter list and closing parenthesis
+   *   "return": the return annotation, if there is one
+   *   "body":   the colon and the body
    * ------------------------------------------------------------ */
 
-  String *makeOverloadDeclaration(Node *n, const String *name, bool is_classmethod, bool is_staticmethod, bool has_return = true) {
+  Hash *makeOverloadDeclaration(Node *n, const String *name, bool is_classmethod, bool is_staticmethod, bool has_return = true) {
     if (getTypeAnnotationMode(n) == TYPE_ANNOTATION_NONE && !anyOverloadIsAnnotated(n))
       return NULL;
 
@@ -2698,23 +2705,32 @@ public:
 
     String *parms = make_pyParmList(n, is_classmethod, false, 0, false, true);
     const char *tab = (is_classmethod || is_staticmethod) ? tab4 : "";
-    String *dest = NewStringEmpty();
-    Printv(dest, "\n", tab, "@typing.overload\n", tab, NIL);
-    if (is_staticmethod)
-      Printv(dest, "@staticmethod\n", tab, NIL);
+    String *head = NewStringf("def %s(", name);
 
     // Add '/' here to indicate that the previous arguments are positional.
     // Otherwise, they could be key-value arguments, which isn't the case in the real function.
-    const char *close = ")";
     if (Len(parms) != 0 && Getattr(n, "feature:python:annotations:positional-only-overloads"))
-      close = ", /)";
+      Append(parms, ", /");
+    Append(parms, ")");
 
+    Hash *decl = NewHash();
+    Setattr(decl, "head", head);
+    Setattr(decl, "indent", tab);
+    if (is_staticmethod)
+      SetFlag(decl, "static");
+    Setattr(decl, "parms", parms);
     // Not all functions can have return annotations (e.g. __init__ shouldn't have any).
-    const String *return_annotation = "";
-    if (has_return)
-      return_annotation = returnTypeAnnotationForStubFile(n, true);
-    Printv(dest, "def ", name, "(", parms, close, return_annotation, ":\n", tab, tab4, "...\n", NIL);
-    return dest;
+    type_annotation_t anno = getTypeAnnotationMode(n);
+    if (has_return && anno != TYPE_ANNOTATION_NONE) {
+      String *ret = rawReturnAnnotation(n, anno, true);
+      if (ret)
+        Setattr(decl, "return", ret);
+      Delete(ret);
+    }
+    Setattr(decl, "body", NewStringf(":\n%s%s...\n", tab, tab4));
+    Delete(head);
+    Delete(parms);
+    return decl;
   }
 
   /* ------------------------------------------------------------
@@ -3451,7 +3467,14 @@ public:
    * This is split from the generation of the declaration as it's
    * not known in advance how many overloads are visible in the
    * generated file (some may come from headers).
-   * Returns true if any overload was emitted.
+   * The declarations are emitted in the order that the dispatcher
+   * tries the overloads, as type checkers use the first declaration
+   * that matches a call, see Swig_overload_rank(). Overloads with the same Python parameters,
+   * such as those taking int and long, are declared once, returning
+   * any of their return types. If that leaves just one declaration,
+   * it is emitted without '@typing.overload' in the .pyi and not at
+   * all in the .py, where the def that follows declares it.
+   * Returns true if any declaration was emitted.
    * ------------------------------------------------------------ */
 
   bool emitTypingOverloadDeclarations(Node *n, String *dest, const char *attr = "python:typing-overload") {
@@ -3462,18 +3485,76 @@ public:
     if ((dest == stub || dest == stub_globals) && GetFlag(n, "feature:python:stub:skip"))
       return false;
 
-    n = Getattr(n, "sym:overloaded");
-    bool any = false;
+    /* The warnings Swig_overload_rank() gives were already given when the dispatcher was generated */
+    Swig_error_silent(1);
+    List *ranked = Swig_overload_rank(n, true);
+    Swig_error_silent(0);
 
-    while (n) {
-      String *decl = Getattr(n, attr);
-      if (decl) {
-        Printv(dest, decl, NIL);
-        any = true;
+    List *signatures = NewList();
+    Hash *returns = NewHash();
+    Hash *noreturns = NewHash();
+    Hash *decls = NewHash();
+    for (Iterator it = First(ranked); it.item; it = Next(it)) {
+      /* A declaration with default arguments is placed where the first of its copies with fewer arguments is tried */
+      Node *defaultargs = Getattr(it.item, "defaultargs");
+      Hash *decl = Getattr(defaultargs ? defaultargs : it.item, attr);
+      if (!decl)
+        continue;
+      String *signature = NewStringf("%s%s%s", GetFlag(decl, "static") ? "@staticmethod " : "", Getattr(decl, "head"), Getattr(decl, "parms"));
+      List *types = Getattr(returns, signature);
+      if (!types) {
+        types = NewList();
+        Setattr(returns, signature, types);
+        Setattr(decls, signature, decl);
+        Append(signatures, signature);
+        Delete(types);
       }
-
-      n = Getattr(n, "sym:nextSibling");
+      String *ret = Getattr(decl, "return");
+      if (!ret) {
+        /* An overload without a return annotation leaves the merged declaration without one */
+        Setattr(decls, signature, decl);
+        SetFlag(noreturns, signature);
+      } else {
+        bool found = false;
+        for (Iterator rt = First(types); rt.item; rt = Next(rt))
+          found = found || Equal(rt.item, ret);
+        if (!found)
+          Append(types, ret);
+      }
+      Delete(signature);
     }
+
+    bool for_stub = dest == stub || dest == stub_globals;
+    bool any = Len(signatures) > 1 || (Len(signatures) == 1 && for_stub);
+    for (Iterator it = First(signatures); any && it.item; it = Next(it)) {
+      Hash *decl = Getattr(decls, it.item);
+      List *types = Getattr(returns, it.item);
+      String *indent = Getattr(decl, "indent");
+      Printv(dest, "\n", indent, NIL);
+      if (Len(signatures) > 1)
+        Printv(dest, "@typing.overload\n", indent, NIL);
+      if (GetFlag(decl, "static"))
+        Printv(dest, "@staticmethod\n", indent, NIL);
+      Printv(dest, Getattr(decl, "head"), Getattr(decl, "parms"), NIL);
+      if (!GetFlag(noreturns, it.item) && Len(types) > 0) {
+        if (Len(types) == 1) {
+          Printf(dest, " -> \"%s\"", Getitem(types, 0));
+        } else if (getTypeAnnotationMode(n) == TYPE_ANNOTATION_TYPING) {
+          /* C/C++ annotations have no type for one of several types, so those are left out */
+          Printv(dest, " -> \"typing.Union[", NIL);
+          for (int i = 0; i < Len(types); i++)
+            Printf(dest, "%s%s", i ? ", " : "", Getitem(types, i));
+          Printv(dest, "]\"", NIL);
+        }
+      }
+      Printv(dest, Getattr(decl, "body"), NIL);
+    }
+
+    Delete(decls);
+    Delete(noreturns);
+    Delete(returns);
+    Delete(signatures);
+    Delete(ranked);
     return any;
   }
 
@@ -4362,7 +4443,7 @@ public:
 
     } else {
       if (shouldShowOverload(n) && !(shadow & PYSHADOW_MEMBER) && use_static_method && (!builtin || pyi_stub)) {
-        String *overdecl = makeOverloadDeclaration(n, Getattr(n, "sym:name"), false, false);
+        Hash *overdecl = makeOverloadDeclaration(n, Getattr(n, "sym:name"), false, false);
         if (overdecl) {
           Setattr(n, "python:typing-overload", overdecl);
           Delete(overdecl);
@@ -5924,7 +6005,7 @@ public:
       Swig_restore(n);
 
     if (shouldShowOverload(n) && (!builtin || pyi_stub)) {
-      String *overdecl = makeOverloadDeclaration(n, symname, true, false);
+      Hash *overdecl = makeOverloadDeclaration(n, symname, true, false);
       if (overdecl) {
         Setattr(n, "python:typing-overload", overdecl);
         Delete(overdecl);
@@ -6062,7 +6143,7 @@ public:
       }
 
       if (shouldShowOverload(n) && pyi_stub) {
-        String *overdecl = makeOverloadDeclaration(n, symname, false, true);
+        Hash *overdecl = makeOverloadDeclaration(n, symname, false, true);
         if (overdecl) {
           Setattr(n, overload_key, overdecl);
           Delete(overdecl);
@@ -6076,7 +6157,7 @@ public:
     }
 
     if (shouldShowOverload(n) && (!builtin || pyi_stub)) {
-      String *overdecl = makeOverloadDeclaration(n, symname, false, true);
+      Hash *overdecl = makeOverloadDeclaration(n, symname, false, true);
       if (overdecl) {
         Setattr(n, overload_key, overdecl);
         Delete(overdecl);
@@ -6181,7 +6262,7 @@ public:
     const int add_init = !have_constructor && handled_as_init;
 
     if (shouldShowOverload(n) && (!builtin || pyi_stub) && add_init) {
-      String *overdecl = makeOverloadDeclaration(n, "__init__", true, false, false);
+      Hash *overdecl = makeOverloadDeclaration(n, "__init__", true, false, false);
       if (overdecl) {
         Setattr(n, "python:typing-overload", overdecl);
         Delete(overdecl);

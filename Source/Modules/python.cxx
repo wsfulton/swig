@@ -2745,13 +2745,15 @@ public:
     if (is_staticmethod)
       SetFlag(decl, "static");
     Setattr(decl, "parms", parms);
-    // Not all functions can have return annotations (e.g. __init__ shouldn't have any).
+    // __init__ has no return type of its own: it returns None, which has no C/C++ type.
     type_annotation_t anno = getTypeAnnotationMode(n);
     if (has_return && anno != TYPE_ANNOTATION_NONE) {
       String *ret = rawReturnAnnotation(n, anno, true);
       if (ret)
         Setattr(decl, "return", ret);
       Delete(ret);
+    } else if (!has_return && anno == TYPE_ANNOTATION_TYPING) {
+      Setattr(decl, "return", "None");
     }
     Setattr(decl, "body", NewStringf(":\n%s%s...\n", tab, tab4));
     Delete(head);
@@ -3084,6 +3086,28 @@ public:
     String *result = ret ? NewStringf(" -> \"%s\"", ret) : NewStringEmpty();
     Delete(ret);
     return result;
+  }
+
+  /* ------------------------------------------------------------
+   * initReturnAnnotationForStubFile()
+   *
+   * The return annotation for __init__, which always returns None. Only
+   * for typing annotations, as there is no C/C++ type for it.
+   * ------------------------------------------------------------ */
+
+  String *initReturnAnnotationForStubFile(Node *n) {
+    return NewString(getTypeAnnotationMode(n) == TYPE_ANNOTATION_TYPING ? " -> \"None\"" : "");
+  }
+
+  /* ------------------------------------------------------------
+   * initReturnAnnotation()
+   *
+   * Like initReturnAnnotationForStubFile(), but for the generated .py
+   * wrapper file, see returnTypeAnnotation().
+   * ------------------------------------------------------------ */
+
+  String *initReturnAnnotation(Node *n) {
+    return pyi_stub ? NewStringEmpty() : initReturnAnnotationForStubFile(n);
   }
 
   /* ------------------------------------------------------------
@@ -6340,8 +6364,9 @@ public:
               }
 
               String *deco = dispatchDecorator(n, tab4);
-              /* __init__ always returns None in Python, so it never carries a return annotation. */
-              Printv(shadow_code, "\n", tab4, deco, "def __init__(", parms, "):\n", NIL);
+              String *initret = initReturnAnnotation(n);
+              Printv(shadow_code, "\n", tab4, deco, "def __init__(", parms, ")", initret, ":\n", NIL);
+              Delete(initret);
               Delete(deco);
               if (Node *node_with_doc = find_overload_with_docstring(n))
                 Printv(shadow_code, tab8, docstring(node_with_doc, AUTODOC_CTOR, tab8), "\n", NIL);
@@ -6395,8 +6420,9 @@ public:
 
       if (pyi_stub && add_init && !any_overload && !GetFlag(n, "feature:python:stub:skip")) {
         String *parms = make_pyParmList(n, true, false, allow_kwargs, false, false, true);
-        /* __init__ always returns None in Python, so it never carries a return annotation. */
-        Printv(stub, "\n", tab4, "def __init__(", parms, "):\n", NIL);
+        String *initret = initReturnAnnotationForStubFile(n);
+        Printv(stub, "\n", tab4, "def __init__(", parms, ")", initret, ":\n", NIL);
+        Delete(initret);
         if (Node *node_with_doc = find_overload_with_docstring(n))
           Printv(stub, tab8, docstring(node_with_doc, AUTODOC_CTOR, tab8), "\n", NIL);
         Printv(stub, tab8, "...\n", NIL);

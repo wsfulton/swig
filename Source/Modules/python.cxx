@@ -2624,6 +2624,43 @@ public:
   }
 
   /* ------------------------------------------------------------
+   * builtinTextSignature()
+   *
+   * The signature at the start of the docstring of a -builtin function,
+   * method or class, from which Python gets '__text_signature__' so that
+   * help() and inspect.signature() show the parameters. It has the same
+   * parameters as the function the default proxy class generates, plus
+   * the '/' parameter marker if the function does not accept keyword
+   * arguments. There is none for a function that the default proxy class
+   * wraps with '*args', such as an overloaded function. Python takes the
+   * signature out of '__doc__', so the docstring is unchanged.
+   *
+   * Returns the signature as the start of a C string literal, or NULL.
+   * ------------------------------------------------------------ */
+
+  String *builtinTextSignature(Node *n, const String *name, bool method, int kw) {
+    if (!builtin)
+      return NULL;
+    Node *nn = Getattr(n, "defaultargs");
+    if (nn)
+      n = nn;
+    if (is_pyargs_dispatcher(n, false))
+      return NULL;
+    String *parms = make_autodocParmList(n, false, method ? 2 : 1, false, TYPE_ANNOTATION_NONE);
+    Replaceall(parms, "\\", "\\\\");
+    Replaceall(parms, "\"", "\\\"");
+    String *sig = NewStringf("%s(", name);
+    if (method)
+      Printv(sig, "$self", Len(parms) > 0 ? ", " : "", NIL);
+    Append(sig, parms);
+    if (!kw && Len(parms) > 0)
+      Append(sig, ", /");
+    Append(sig, ")\\n--\\n\\n");
+    Delete(parms);
+    return sig;
+  }
+
+  /* ------------------------------------------------------------
    * should_show_overload()
    *
    * Check if the function is overloaded and if it should be
@@ -3622,6 +3659,7 @@ public:
 
   void add_method(String *name, String *function, int kw, Node *n = 0, int funpack = 0, int num_required = -1, int num_arguments = -1) {
     String *meth_str = NewString("");
+    String *textsig = n && !Getattr(n, "feature:callback") ? builtinTextSignature(n, name, false, kw) : NULL;
     emitLowLevelStubFunction(name);
     if (!kw) {
       if (funpack) {
@@ -3655,7 +3693,7 @@ public:
     } else if (Node *node_with_doc = find_overload_with_docstring(n)) {
       /* Use the low-level docstring here since this is the docstring that will be used for the C API */
       String *ds = cdocstring(node_with_doc, Getattr(n, "memberfunction") ? AUTODOC_METHOD : AUTODOC_FUNC, true);
-      Printf(methods, "\"%s\"", ds);
+      Printf(methods, "\"%s%s\"", textsig ? textsig : "", ds);
       if (fastproxy) {
         /* In the fastproxy case, we must also record the high-level docstring for use in the Python shadow API */
         Delete(ds);
@@ -3669,12 +3707,18 @@ public:
         Printf(methods_proxydocs, "\"swig_ptr: %s\"", Getattr(n, "feature:callback:name"));
         have_fast_proxy_static_member_method_callback = true;
       }
+    } else if (textsig) {
+      Printf(methods, "\"%s\"", textsig);
+      if (fastproxy) {
+        Printf(methods_proxydocs, "\"%s\"", textsig);
+      }
     } else {
       Append(methods, "NULL");
       if (fastproxy) {
         Append(methods_proxydocs, "NULL");
       }
     }
+    Delete(textsig);
 
     Append(methods, "},\n");
     if (fastproxy) {
@@ -5357,7 +5401,9 @@ public:
     String *user_tp_doc = Getattr(n, "feature:python:tp_doc");
     // Empty string, not NULL: when tp_doc is NULL, inspect.getdoc() walks the MRO and picks up
     // the SwigPyObject base's docstring instead of returning "" like the non-builtin proxy does.
-    String *quoted_tp_doc_str = user_tp_doc ? NewStringf("\"%s\"", user_tp_doc) : NewString("\"\"");
+    // The constructor's signature goes at the start of the docstring, see builtinTextSignature().
+    String *tp_init_textsig = Getattr(n, "python:tp_init_textsig");
+    String *quoted_tp_doc_str = user_tp_doc ? NewStringf("\"%s\"", user_tp_doc) : NewStringf("\"%s\"", tp_init_textsig ? tp_init_textsig : "");
     String *tp_init = NewString(builtin_tp_init ? Char(builtin_tp_init) : Swig_directorclass(n) ? "0" : "SwigPyBuiltin_BadInit");
     String *tp_flags = NewString("Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE|Py_TPFLAGS_CHECKTYPES");
     String *tp_flags_py3 = NewString("Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE");
@@ -5408,7 +5454,7 @@ public:
     if (have_docstring(n)) {
       String *ds = cdocstring(n, AUTODOC_CLASS);
       String *tp_doc = NewString("");
-      Printf(tp_doc, "\"%s\"", ds);
+      Printf(tp_doc, "\"%s%s\"", tp_init_textsig ? tp_init_textsig : "", ds);
       Delete(ds);
       printSlot(f, tp_doc, "tp_doc");
       Delete(tp_doc);
@@ -5613,7 +5659,7 @@ public:
     if (have_docstring(n)) {
       String *ds = cdocstring(n, AUTODOC_CLASS);
       String *tp_doc = NewString("");
-      Printf(tp_doc, "\"%s\"", ds);
+      Printf(tp_doc, "\"%s%s\"", tp_init_textsig ? tp_init_textsig : "", ds);
       Delete(ds);
       printHeapTypesSlot(f, tp_doc, "tp_doc");
       Delete(tp_doc);
@@ -6041,6 +6087,10 @@ public:
         Setattr(class_members, symname, n);
         int argcount = Getattr(n, "python:argcount") ? atoi(Char(Getattr(n, "python:argcount"))) : 2;
         String *ds = have_docstring(n) ? cdocstring(n, AUTODOC_METHOD) : NewString("");
+        if (String *textsig = builtinTextSignature(n, symname, true, check_kwargs(n))) {
+          Insert(ds, 0, textsig);
+          Delete(textsig);
+        }
         if (check_kwargs(n)) {
           // Cast via void(*)(void) to suppress GCC -Wcast-function-type
           // warning.  Python should always call the function correctly, but
@@ -6184,9 +6234,10 @@ public:
         // Cast via void(*)(void) to suppress GCC -Wcast-function-type warning.
         // Python should always call the function correctly, but the Python C
         // API requires us to store it in function pointer of a different type.
+        String *textsig = Getattr(n, "feature:callback") ? NULL : builtinTextSignature(n, symname, false, kw);
         if (have_docstring(n)) {
           String *ds = cdocstring(n, AUTODOC_STATICFUNC);
-          Printf(builtin_methods, "  { \"%s\", (PyCFunction)(void(*)(void))%s, %s, \"%s\" },\n", symname, wname, pyflags, ds);
+          Printf(builtin_methods, "  { \"%s\", (PyCFunction)(void(*)(void))%s, %s, \"%s%s\" },\n", symname, wname, pyflags, textsig ? textsig : "", ds);
           Delete(ds);
         } else if (Getattr(n, "feature:callback")) {
           String *ds = NewStringf("swig_ptr: %s", Getattr(n, "feature:callback:name"));
@@ -6194,8 +6245,9 @@ public:
           Delete(ds);
           have_builtin_static_member_method_callback = true;
         } else {
-          Printf(builtin_methods, "  { \"%s\", (PyCFunction)(void(*)(void))%s, %s, \"\" },\n", symname, wname, pyflags);
+          Printf(builtin_methods, "  { \"%s\", (PyCFunction)(void(*)(void))%s, %s, \"%s\" },\n", symname, wname, pyflags, textsig ? textsig : "");
         }
+        Delete(textsig);
         Delete(fullname);
         Delete(wname);
         Delete(pyflags);
@@ -6428,6 +6480,15 @@ public:
         Printv(stub, tab8, "...\n", NIL);
       }
 
+      if (builtin && in_class && add_init) {
+        Node *cls = getCurrentClass();
+        if (cls && !Getattr(cls, "python:tp_init_textsig")) {
+          if (String *textsig = builtinTextSignature(n, Getattr(cls, "sym:name"), false, allow_kwargs)) {
+            Setattr(cls, "python:tp_init_textsig", textsig);
+            Delete(textsig);
+          }
+        }
+      }
       if (builtin && in_class) {
         if (Node *node_with_doc = find_overload_with_docstring(n)) {
           Node *cls = getCurrentClass();

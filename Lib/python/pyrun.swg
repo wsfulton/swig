@@ -391,6 +391,7 @@ typedef struct SwigPyInterpreterData {
   PyObject *this_string;                /* the name of the 'this' attribute of a proxy object */
   PyObject *type_cache;                 /* the dict caching the types found by SWIG_Python_TypeQuery() */
   PyObject *container_owner_string;     /* the name of the attribute holding the container of an element (pycontainer.swg) */
+  PyTypeObject *initdescr_type;         /* SwigPyInitDescr, the -builtin documented __init__ descriptor (limited API only) */
 } SwigPyInterpreterData;
 
 #define SWIGPY_INTERPRETER_DATA_VERSION 1
@@ -1247,7 +1248,7 @@ SWIG_Python_DestroyInterpreterData(PyObject *capsule)
   PyObject *type_cache = interp ? interp->type_cache : 0;
   PyObject *container_owner_string = interp ? interp->container_owner_string : 0;
   swig_module_info *head = interp ? interp->modules : 0;
-  PyTypeObject *types[5];
+  PyTypeObject *types[6];
   size_t i;
   if (!interp)
     return;
@@ -1265,11 +1266,13 @@ SWIG_Python_DestroyInterpreterData(PyObject *capsule)
   types[2] = interp->varlink_type;
   types[3] = interp->objecttype_type;
   types[4] = interp->staticvar_type;
+  types[5] = interp->initdescr_type;
   interp->object_type = 0;
   interp->packed_type = 0;
   interp->varlink_type = 0;
   interp->objecttype_type = 0;
   interp->staticvar_type = 0;
+  interp->initdescr_type = 0;
   for (i = 0; i < sizeof(types)/sizeof(types[0]); ++i)
     SWIG_Py_XDECREF((PyObject *)types[i]);
   SWIG_Py_XDECREF(this_string);

@@ -2,7 +2,7 @@ import gc
 import sys
 import weakref
 from python_builtin import *
-from swig_test_utils import swig_assert, swig_check
+from swig_test_utils import swig_assert, swig_assert_raises, swig_check
 
 if is_python_builtin():
   # Test 0 for default tp_hash
@@ -282,6 +282,15 @@ if is_python_builtin():
   swig_check(str(inspect.signature(signature_kwargs)), "(a, b=2)")
   swig_check(str(inspect.signature(signature_compact)), "(a, b=2, /)")
   swig_check(str(inspect.signature(SignatureClass)), "(sides, /)")
+  swig_check(str(inspect.signature(SignatureClass.__init__)), "(self, sides, /)")
+  swig_check(SignatureClass.__init__.__doc__, "__init__(SignatureClass self, int sides) -> SignatureClass")
+  class SignatureSub(SignatureClass):
+    def __init__(self):
+      super().__init__(4)
+  swig_check(str(inspect.signature(SignatureSub)), "()")
+  swig_check(SignatureSub().sides, 4)
+  with swig_assert_raises(TypeError):
+    SignatureClass.__init__(1, 4)
   swig_check(str(inspect.signature(SignatureClass.area)), "(self, factor, /)")
   swig_check(str(inspect.signature(SignatureClass(3).area)), "(factor, /)")
   swig_check(str(inspect.signature(SignatureClass.twice)), "(x, /)")

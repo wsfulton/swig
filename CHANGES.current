@@ -8,6 +8,15 @@ Version 4.6.0 (in progress)
 ===========================
 
 2026-12-19: wsfulton
+            [Python] With -builtin, inspect.signature() on a class whose constructor has a
+            docstring, such as from the autodoc feature, raised TypeError on Python 3.11 and
+            later. It now returns the signature of the constructor, or raises ValueError if it
+            has none, as for an overloaded constructor. The '__init__' method of the
+            class keeps the docstring of the constructor and now has its signature too, so
+            help() shows both. When compiling for the Stable ABI, '__init__' is now a
+            SwigPyInitDescr from the runtime module.
+
+2026-12-19: wsfulton
             [Python] With -fastproxy and -builtin, the declarations in the .pyi stub file of the
             functions and methods that are the C functions in Python now end with the '/'
             parameter marker, as the C functions only accept keyword arguments if they are turned

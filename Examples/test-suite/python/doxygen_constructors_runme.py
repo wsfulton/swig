@@ -1,7 +1,7 @@
 import doxygen_constructors
 import inspect
 import comment_verifier
-from swig_test_utils import swig_check, swig_assert_raises
+from swig_test_utils import swig_assert, swig_check, swig_assert_raises
 
 
 def check_ab(obj, a, b):
@@ -73,29 +73,12 @@ swig_check(sub.label, "subclass-tag")
 check_ab(KwArgSubclass(a=11, b=22), 11, 22)
 check_ab(KwArgSubclass(b=22, a=11), 11, 22)
 
-# Confirm the descriptor SWIG installed actually replaced CPython's auto-installed slot
-# wrapper. PyType_Ready's add_operators populates tp_dict["__init__"] with a
-# wrapper_descriptor (type(object.__init__)) whose docstring is the fixed generic
-# "Initialize self." string. PyDescr_NewMethod produces a method_descriptor
-# (type(list.append)). Combined with the docstring checks above and the super().__init__()
-# calls above, this proves the wrapper is the call path under -builtin and not the default
-# slot wrapper.
-# Note:
-#   >>> type(list.append).__name__
-#   'method_descriptor'
-#   >>> type(object.__init__).__name__
-#   'wrapper_descriptor'
+# The constructor's docstring replaces the generic one of the __init__ slot wrapper, as in object.__init__.
+# ClassNoDoc has no doxygen comment on its constructor and keeps the slot wrapper.
 if doxygen_constructors.is_python_builtin():
-    swig_check(type(doxygen_constructors.ClassZeroArg.__init__).__name__, "method_descriptor")
-    swig_check(type(doxygen_constructors.ClassTwoArg.__init__).__name__, "method_descriptor")
-    swig_check(type(doxygen_constructors.ClassKwArg.__init__).__name__, "method_descriptor")
-
-    # Control: ClassNoDoc has no doxygen comment on its constructor, so SWIG does not emit
-    # the __init__ descriptor override and PyType_Ready's auto-installed slot wrapper stays
-    # in place.  Its descriptor type matches type(object.__init__) and differs from the
-    # documented classes above.
-    swig_check(type(doxygen_constructors.ClassNoDoc.__init__).__name__, "wrapper_descriptor")
+    generic_doc = object.__init__.__doc__
+    for cls in (doxygen_constructors.ClassZeroArg, doxygen_constructors.ClassTwoArg, doxygen_constructors.ClassKwArg):
+        swig_assert(cls.__init__.__doc__ != generic_doc, "{} has the generic __init__ docstring".format(cls.__name__))
+    swig_check(doxygen_constructors.ClassNoDoc.__init__.__doc__, generic_doc)
     swig_check(type(doxygen_constructors.ClassNoDoc.__init__), type(object.__init__))
-
-    swig_check(type(doxygen_constructors.ClassKwArg.__init__), type(list.append))
 

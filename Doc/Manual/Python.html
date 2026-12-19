@@ -2772,6 +2772,27 @@ Python takes the signature out of <tt>__doc__</tt>, so <tt>__doc__</tt> has just
 <a href="#Python_annotations_pyi">Generating .pyi stub files</a> for the type hints of a built-in module.
 </p>
 
+<p>
+The docstring of a constructor, such as one from the <tt>autodoc</tt> feature, is given to the
+<tt>__init__</tt> method of the class too, so <tt>help(example.Shape.__init__)</tt> shows it after
+the signature:
+</p>
+
+<div class="targetlang"><pre>
+&gt;&gt;&gt; example.Shape.__init__.__doc__
+'__init__(Shape self, int sides) -&gt; Shape'
+&gt;&gt;&gt; inspect.signature(example.Shape.__init__)
+&lt;Signature (self, sides, /)&gt;
+</pre></div>
+
+<p>
+Creating an instance is unaffected, as Python still calls the C function of the constructor directly.
+<tt>__init__</tt> is the usual slot wrapper of a built-in class with this docstring in place of the generic one,
+except when compiling for the <a href="#Python_stable_abi">Stable ABI</a>, as the Python limited API cannot
+give a slot wrapper a docstring. It is then a <tt>SwigPyInitDescr</tt> from the
+<a href="#Python_runtime_module">Python runtime module</a>, which behaves like a method of the class.
+</p>
+
 
 <H3 id="Python_runtime_module">35.4.3 Python runtime module</H3>
 
@@ -2795,6 +2816,7 @@ The runtime module contains the following:
   <li> The builtin type <tt>SwigPyObjectType</tt> - Metaclass for SWIG wrapped types. Only used by <tt>-builtin</tt>.</li>
   <li> The builtin type <tt>SwigPyPacked</tt> - Swig object holding a C/C++ function pointer. For C pointers to a function or C++ member function pointers.</li>
   <li> The builtin type <tt>SwigPyStaticVar</tt> - Swig member static variables. Only used by <tt>-builtin</tt>.</li>
+  <li> The builtin type <tt>SwigPyInitDescr</tt> - The <tt>__init__</tt> method of a class whose constructor has a docstring, see <a href="#Python_builtin_signatures">Function signatures</a>. Only used by <tt>-builtin</tt> with the <a href="#Python_stable_abi">Stable ABI</a>.</li>
   <li> The builtin type <tt>SwigVarLink</tt> - Swig variable link object. The type used by the 'cvar' field for accessing C/C++ global variables.</li>
 </ol>
 

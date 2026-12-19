@@ -619,6 +619,304 @@ SwigPyBuiltin_SetMetaType(PyTypeObject *type, PyTypeObject *metatype)
     SWIG_Py_DECREF((PyObject *)old);
 }
 
+/* -----------------------------------------------------------------------------
+ * The docstring of __init__
+ *
+ * PyType_Ready() puts a slot wrapper calling tp_init in the class dict as '__init__', with a generic docstring.
+ * SwigPyBuiltin_SetInitDoc() replaces it with a descriptor that has the docstring of the constructor and calls the same
+ * tp_init. It writes the class dict directly, as setting the attribute would change tp_init to a slot calling '__init__'.
+ * ----------------------------------------------------------------------------- */
+
+#ifdef Py_LIMITED_API
+
+/* The method definition of the '__init__' descriptor of a class, filled in by SwigPyBuiltin_SetInitDoc() */
+typedef PyMethodDef SwigPyBuiltinInitDoc;
+
+/* The limited API has no slot wrapper with a docstring of its own, so a SwigPyInitDescr documents '__init__' instead. Got
+   from the class, it is itself. Got from any other object, it is a method bound to it, as a function would be, so that
+   inspect.signature() can bind it to the class. Calling it checks the type of the instance and calls tp_init. */
+typedef struct {
+  PyObject_HEAD
+  PyMethodDef *ml;      /* '__init__', SwigPyInitDescr_method and the docstring with the signature */
+  PyTypeObject *owner;  /* the class */
+  initproc init;        /* the tp_init of the class */
+} SwigPyInitDescr;
+
+/* Call tp_init of the class owner for obj, checking its type first, and return None or NULL with an exception set */
+SWIGINTERN PyObject *
+SwigPyInitDescr_init(PyTypeObject *owner, initproc init, PyObject *obj, PyObject *args, PyObject *kwargs) {
+  if (!PyObject_TypeCheck(obj, owner)) {
+    PyObject *owner_name = SWIG_PyType_GetFullyQualifiedName(owner);
+    PyObject *obj_name = owner_name ? SWIG_PyType_GetFullyQualifiedName(Py_TYPE(obj)) : NULL;
+    if (obj_name)
+      PyErr_Format(PyExc_TypeError, "descriptor '__init__' requires a '%S' object but received a '%S'", owner_name, obj_name);
+    SWIG_Py_XDECREF(owner_name);
+    SWIG_Py_XDECREF(obj_name);
+    return NULL;
+  }
+  if (!init || init(obj, args, kwargs) < 0)
+    return NULL;
+  return SWIG_Py_Void();
+}
+
+/* The function of the method bound to an instance (METH_METHOD|METH_FASTCALL|METH_KEYWORDS) */
+SWIGINTERN PyObject *
+SwigPyInitDescr_method(PyObject *self, PyTypeObject *defining_class, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
+  PyObject *tuple = PyTuple_New(nargs);
+  PyObject *kwargs = NULL;
+  PyObject *result = NULL;
+  Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
+  Py_ssize_t i;
+  if (!tuple)
+    return NULL;
+  for (i = 0; i < nargs; ++i) {
+    SWIG_Py_INCREF(args[i]);
+    PyTuple_SetItem(tuple, i, args[i]);
+  }
+  if (nkw > 0) {
+    kwargs = PyDict_New();
+    for (i = 0; kwargs && i < nkw; ++i) {
+      if (PyDict_SetItem(kwargs, PyTuple_GetItem(kwnames, i), args[nargs + i]) != 0) {
+        SWIG_Py_DECREF(kwargs);
+        kwargs = NULL;
+      }
+    }
+  }
+  if (nkw == 0 || kwargs)
+    result = SwigPyInitDescr_init(defining_class, (initproc)PyType_GetSlot(defining_class, Py_tp_init), self, tuple, kwargs);
+  SWIG_Py_DECREF(tuple);
+  SWIG_Py_XDECREF(kwargs);
+  return result;
+}
+
+/* Class.__init__(obj, ...), also how Python calls an unbound method descriptor such as in obj.__init__(...) */
+SWIGINTERN PyObject *
+SwigPyInitDescr_call(PyObject *self, PyObject *args, PyObject *kwargs) {
+  SwigPyInitDescr *descr = (SwigPyInitDescr *)self;
+  Py_ssize_t nargs = PyTuple_Size(args);
+  PyObject *rest;
+  PyObject *result;
+  if (nargs < 1) {
+    PyObject *owner_name = SWIG_PyType_GetFullyQualifiedName(descr->owner);
+    if (owner_name)
+      PyErr_Format(PyExc_TypeError, "descriptor '__init__' of '%S' object needs an argument", owner_name);
+    SWIG_Py_XDECREF(owner_name);
+    return NULL;
+  }
+  rest = PyTuple_GetSlice(args, 1, nargs);
+  if (!rest)
+    return NULL;
+  result = SwigPyInitDescr_init(descr->owner, descr->init, PyTuple_GetItem(args, 0), rest, kwargs);
+  SWIG_Py_DECREF(rest);
+  return result;
+}
+
+SWIGINTERN PyObject *
+SwigPyInitDescr_get(PyObject *self, PyObject *obj, PyObject *type) {
+  SwigPyInitDescr *descr = (SwigPyInitDescr *)self;
+  (void)type;
+  if (!obj || obj == Py_None) {
+    SWIG_Py_INCREF(self);
+    return self;
+  }
+  return PyCMethod_New(descr->ml, obj, NULL, descr->owner);
+}
+
+/* The signature, such as "($self, sides, /)", at the start of the docstring of the method definition or NULL */
+SWIGINTERN const char *
+SwigPyInitDescr_textsig(SwigPyInitDescr *descr, const char **end) {
+  const char *doc = descr->ml->ml_doc;
+  size_t len = strlen(descr->ml->ml_name);
+  if (doc && strncmp(doc, descr->ml->ml_name, len) == 0 && doc[len] == '(') {
+    *end = strstr(doc, ")\n--\n\n");
+    if (*end)
+      return doc + len;
+  }
+  return NULL;
+}
+
+SWIGINTERN PyObject *
+SwigPyInitDescr_get_doc(PyObject *self, void *closure) {
+  SwigPyInitDescr *descr = (SwigPyInitDescr *)self;
+  const char *end = NULL;
+  (void)closure;
+  if (SwigPyInitDescr_textsig(descr, &end))
+    return PyUnicode_FromString(end + 6);
+  return descr->ml->ml_doc ? PyUnicode_FromString(descr->ml->ml_doc) : SWIG_Py_Void();
+}
+
+SWIGINTERN PyObject *
+SwigPyInitDescr_get_text_signature(PyObject *self, void *closure) {
+  SwigPyInitDescr *descr = (SwigPyInitDescr *)self;
+  const char *end = NULL;
+  const char *textsig = SwigPyInitDescr_textsig(descr, &end);
+  (void)closure;
+  return textsig ? PyUnicode_FromStringAndSize(textsig, end + 1 - textsig) : SWIG_Py_Void();
+}
+
+SWIGINTERN PyObject *
+SwigPyInitDescr_get_name(PyObject *self, void *closure) {
+  (void)closure;
+  return PyUnicode_FromString(((SwigPyInitDescr *)self)->ml->ml_name);
+}
+
+SWIGINTERN PyObject *
+SwigPyInitDescr_get_qualname(PyObject *self, void *closure) {
+  SwigPyInitDescr *descr = (SwigPyInitDescr *)self;
+  PyObject *owner_qualname = SWIG_PyType_GetQualName(descr->owner);
+  PyObject *qualname = owner_qualname ? PyUnicode_FromFormat("%U.%s", owner_qualname, descr->ml->ml_name) : NULL;
+  (void)closure;
+  SWIG_Py_XDECREF(owner_qualname);
+  return qualname;
+}
+
+SWIGINTERN PyObject *
+SwigPyInitDescr_get_objclass(PyObject *self, void *closure) {
+  SwigPyInitDescr *descr = (SwigPyInitDescr *)self;
+  (void)closure;
+  SWIG_Py_INCREF((PyObject *)descr->owner);
+  return (PyObject *)descr->owner;
+}
+
+SWIGINTERN PyObject *
+SwigPyInitDescr_repr(PyObject *self) {
+  SwigPyInitDescr *descr = (SwigPyInitDescr *)self;
+  PyObject *owner_name = SWIG_PyType_GetFullyQualifiedName(descr->owner);
+  PyObject *repr = owner_name ? PyUnicode_FromFormat("<method '%s' of '%S' objects>", descr->ml->ml_name, owner_name) : NULL;
+  SWIG_Py_XDECREF(owner_name);
+  return repr;
+}
+
+SWIGINTERN int
+SwigPyInitDescr_traverse(PyObject *self, visitproc visit, void *arg) {
+  Py_VISIT(Py_TYPE(self));
+  Py_VISIT((PyObject *)((SwigPyInitDescr *)self)->owner);
+  return 0;
+}
+
+SWIGINTERN int
+SwigPyInitDescr_clear(PyObject *self) {
+  SwigPyInitDescr *descr = (SwigPyInitDescr *)self;
+  PyObject *owner = (PyObject *)descr->owner;
+  descr->owner = NULL;
+  SWIG_Py_XDECREF(owner);
+  return 0;
+}
+
+SWIGINTERN void
+SwigPyInitDescr_dealloc(PyObject *self) {
+  PyTypeObject *tp = Py_TYPE(self);
+  PyObject_GC_UnTrack(self);
+  SwigPyInitDescr_clear(self);
+  PyObject_GC_Del(self);
+  SWIG_PyType_DeallocRelease(tp);
+}
+
+SWIGINTERN PyTypeObject *
+SwigPyInitDescr_TypeOnce(void) {
+  static PyGetSetDef getset[] = {
+    { (char *)"__doc__", SwigPyInitDescr_get_doc, NULL, NULL, NULL },
+    { (char *)"__text_signature__", SwigPyInitDescr_get_text_signature, NULL, NULL, NULL },
+    { (char *)"__name__", SwigPyInitDescr_get_name, NULL, NULL, NULL },
+    { (char *)"__qualname__", SwigPyInitDescr_get_qualname, NULL, NULL, NULL },
+    { (char *)"__objclass__", SwigPyInitDescr_get_objclass, NULL, NULL, NULL },
+    { NULL, NULL, NULL, NULL, NULL }
+  };
+  PyType_Slot slots[] = {
+    { Py_tp_dealloc, (void *)SwigPyInitDescr_dealloc },
+    { Py_tp_traverse, (void *)SwigPyInitDescr_traverse },
+    { Py_tp_clear, (void *)SwigPyInitDescr_clear },
+    { Py_tp_repr, (void *)SwigPyInitDescr_repr },
+    { Py_tp_call, (void *)SwigPyInitDescr_call },
+    { Py_tp_descr_get, (void *)SwigPyInitDescr_get },
+    { Py_tp_getset, (void *)getset },
+    { 0, NULL }
+  };
+  PyType_Spec spec = {
+    SWIG_RUNTIME_MODULE ".SwigPyInitDescr",
+    sizeof(SwigPyInitDescr),
+    0,
+    Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_GC|Py_TPFLAGS_METHOD_DESCRIPTOR,
+    slots
+  };
+  return SWIG_Python_AddRuntimeType("SwigPyInitDescr", PyType_FromSpec(&spec));
+}
+
+/* The SwigPyInitDescr type of the current (sub-)interpreter, NULL if it has no runtime data */
+SWIGINTERN PyTypeObject *
+SwigPyInitDescr_Type(void) {
+  SwigPyInterpreterData *interp = SWIG_Python_InterpreterData();
+  if (interp && !interp->initdescr_type)
+    interp->initdescr_type = SwigPyInitDescr_TypeOnce();
+  return interp ? interp->initdescr_type : 0;
+}
+
+#else
+
+/* The description of the '__init__' slot wrapper of a class, filled in by SwigPyBuiltin_SetInitDoc() */
+typedef struct wrapperbase SwigPyBuiltinInitDoc;
+
+#endif
+
+/* Give '__init__' of the -builtin class type, NULL if creating it failed, the docstring doc, which starts with a signature
+   such as "__init__($self, sides, /)\n--\n\n" if it has one. initdoc is zero initialized storage for the class that lives
+   as long as the module. Returns the type, or NULL with an exception set, releasing the type, on failure. */
+SWIGINTERN PyTypeObject *
+SwigPyBuiltin_SetInitDoc(PyTypeObject *type, SwigPyBuiltinInitDoc *initdoc, const char *doc) {
+  PyObject *descr = NULL;
+  PyObject *dict = NULL;
+  int res = -1;
+  if (!type)
+    return NULL;
+#ifdef Py_LIMITED_API
+  {
+    PyTypeObject *descr_type = SwigPyInitDescr_Type();
+    if (!initdoc->ml_name) {
+      initdoc->ml_doc = doc;
+      initdoc->ml_flags = METH_METHOD|METH_FASTCALL|METH_KEYWORDS;
+      initdoc->ml_meth = (PyCFunction)(void(*)(void))SwigPyInitDescr_method;
+      initdoc->ml_name = "__init__";
+    }
+    descr = descr_type ? PyType_GenericAlloc(descr_type, 0) : NULL;
+    if (descr) {
+      SwigPyInitDescr *initdescr = (SwigPyInitDescr *)descr;
+      initdescr->ml = initdoc;
+      initdescr->init = (initproc)PyType_GetSlot(type, Py_tp_init);
+      SWIG_Py_INCREF((PyObject *)type);
+      initdescr->owner = type;
+    }
+    /* The class dict is only available as a copy in the limited API, except that type's tp_dictoffset makes
+       PyObject_GenericGetDict() return the dict itself. Changing it bypasses the slot update of setting an attribute. */
+    dict = descr ? PyObject_GenericGetDict((PyObject *)type, NULL) : NULL;
+  }
+#else
+  {
+    /* Copy the description of the slot wrapper made by PyType_Ready() with the new docstring */
+    PyObject *slot = PyDict_GetItemString(type->tp_dict, "__init__");
+    if (!slot || Py_TYPE(slot) != &PyWrapperDescr_Type || ((PyWrapperDescrObject *)slot)->d_wrapped != (void *)type->tp_init)
+      return type;
+    if (!initdoc->name) {
+      *initdoc = *((PyWrapperDescrObject *)slot)->d_base;
+      initdoc->doc = doc;
+    }
+    descr = PyDescr_NewWrapper(type, initdoc, (void *)type->tp_init);
+    dict = type->tp_dict;
+    SWIG_Py_XINCREF(dict);
+  }
+#endif
+  if (dict && PyDict_SetItemString(dict, "__init__", descr) == 0) {
+    PyType_Modified(type);
+    res = 0;
+  }
+  SWIG_Py_XDECREF(dict);
+  SWIG_Py_XDECREF(descr);
+  if (res != 0) {
+    SWIG_Py_DECREF((PyObject *)type);
+    return NULL;
+  }
+  return type;
+}
+
 /* Add the -builtin type pytype of a class, NULL if creating it failed, to the module m and its public interface. Also set the
    class data of the type in the current (sub-)interpreter, which takes the reference to pytype, using the type for implicit
    conversions if klass is set. 0 on success or -1 with an exception set. */

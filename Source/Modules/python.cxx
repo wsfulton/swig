@@ -5550,28 +5550,16 @@ public:
     Printf(f, "  return result;\n");
     Printf(f, "}\n\n");
 
-    /* For adding docstrings to constructor wrappers:
-       PyType_Ready installs a wrapper_descriptor for tp_init in tp_dict["__init__"] with a fixed
-       generic doc. An "__init__" method in tp_methods replaces it only with the METH_COEXIST flag,
-       otherwise it is silently dropped as the name already exists.
-
-       Emit an adapter for tp_init as this "__init__" method. type.__call__ keeps using the tp_init
-       slot directly, so instantiation is unaffected. */
+    /* The constructor's docstring replaces the generic docstring of '__init__' once the class is
+       created, see SwigPyBuiltin_SetInitDoc(), which keeps tp_init so that instantiation is unaffected */
     String *tp_init_doc = Getattr(n, "python:tp_init_doc");
-    bool pyinit_method = tp_init_doc && builtin_tp_init;
-    if (pyinit_method) {
-      Printf(f, "SWIGINTERN PyObject *%s_pyinit_wrapper(PyObject *self, PyObject *args, PyObject *kwargs) {\n", templ);
-      Printf(f, "  if (%s(self, args, kwargs) < 0) return NULL;\n", builtin_tp_init);
-      Printf(f, "  Py_RETURN_NONE;\n");
-      Printf(f, "}\n");
-      Printf(f, "\n");
-    }
+    bool init_doc = tp_init_doc && builtin_tp_init;
+    if (init_doc)
+      Printf(f, "SWIGINTERN SwigPyBuiltinInitDoc %s_init_doc;\n\n", templ);
 
     // Methods
     Printf(f, "SWIGINTERN PyMethodDef %s_methods[] = {\n", templ);
     Dump(builtin_methods, f);
-    if (pyinit_method)
-      Printf(f, "  { \"__init__\", (PyCFunction)(void(*)(void))%s_pyinit_wrapper, METH_VARARGS|METH_KEYWORDS|METH_COEXIST, \"%s\" },\n", templ, tp_init_doc);
     Printf(f, "  { NULL, NULL, 0, NULL } /* Sentinel */\n};\n\n");
 
     // No instance dict for nondynamic objects
@@ -6007,6 +5995,14 @@ public:
     Printf(f, "SWIGINTERN SwigPyClientData %s_clientdata = {0, 0, 0, 0, 0, 0, 0, 0};\n\n", templ);
 
     Printf(f_init, "    builtin_pytype = %s_type_create(metatype, builtin_bases, d);\n", templ);
+    if (init_doc) {
+      String *init_textsig = Getattr(n, "python:tp_init_methodsig");
+      Printf(f_init,
+             "    builtin_pytype = SwigPyBuiltin_SetInitDoc(builtin_pytype, &%s_init_doc, \"%s%s\");\n",
+             templ,
+             init_textsig ? init_textsig : "",
+             tp_init_doc);
+    }
     int implicitconv = GetFlag(n, "feature:implicitconv") ? 1 : 0;
     emitLowLevelStubVariable(symname);
     Printf(f_init, "    if (SwigPyBuiltin_AddType(m, public_interface, \"%s\", builtin_pytype, ", symname);
@@ -6722,6 +6718,10 @@ public:
         if (cls && !Getattr(cls, "python:tp_init_textsig")) {
           if (String *textsig = builtinTextSignature(n, Getattr(cls, "sym:name"), false, allow_kwargs)) {
             Setattr(cls, "python:tp_init_textsig", textsig);
+            Delete(textsig);
+          }
+          if (String *textsig = builtinTextSignature(n, "__init__", true, allow_kwargs)) {
+            Setattr(cls, "python:tp_init_methodsig", textsig);
             Delete(textsig);
           }
         }

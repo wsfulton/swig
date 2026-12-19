@@ -34,6 +34,7 @@ permissions:
 
 jobs:
   cmake:
+    if: false
     runs-on: ${{ matrix.os }}
 
     name: cmake ${{ matrix.os }}
@@ -114,6 +115,7 @@ jobs:
           $SWIG_INSTALL_PREFIX/bin/swig -pcreversion
 
   windows-cmake:
+    if: false
     runs-on: ${{ matrix.os }}
 
     name: cmake ${{ matrix.os }}

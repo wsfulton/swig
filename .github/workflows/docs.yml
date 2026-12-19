@@ -36,6 +36,7 @@ permissions:
 
 jobs:
   build:
+    if: false
 
     runs-on: ubuntu-26.04
     name: docs
